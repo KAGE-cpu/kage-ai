@@ -103,39 +103,77 @@ def render_pdf(document,output):
         if run.get("underline") or run.get("strike"):
             yy=baseline-(2 if run.get("underline") else fs*.3)
             commands.append(f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} RG 0.6 w {x:.2f} {yy:.2f} m {x+w:.2f} {yy:.2f} l S")
-    def draw_runs(runs,align=None,indent=0,bullet=None):
-        nonlocal y
-        align=align if align in ("left","right","center","justify") else default_align
+    def wrap_runs(runs,maxw):
         tokens=[]
         for run in runs:
             raw=str(run.get("text",""))
-            for part in re.findall(r"\S+\s*|\s+",raw):
+            for part in re.findall(r"\\S+\\s*|\\s+",raw):
                 if part.strip(): tokens.append((part.strip(),run))
-        if not tokens:
-            ensure(leading); y-=leading; return
-        lines=[]; line=[]; w=0; maxw=usable-indent
+        lines=[]; line=[]; width=0
         for word,run in tokens:
-            fs=float(run.get("size",base)); ww=_run_width(word,run,fs,settings.get("font","Times New Roman"))
-            space=_run_width(" ",run,fs,settings.get("font","Times New Roman")) if line else 0
-            if line and w+space+ww>maxw:
-                lines.append(line); line=[]; w=0; space=0
-            line.append((word,run)); w+=space+ww
+            fs=float(run.get("size",base))
+            ww=_run_width(word,run,fs,settings.get("font","Times New Roman"))
+            sw=_run_width(" ",line[-1][1],float(line[-1][1].get("size",base)),settings.get("font","Times New Roman")) if line else 0
+            if line and width+sw+ww>maxw:
+                lines.append(line); line=[]; width=0; sw=0
+            line.append((word,run)); width+=sw+ww
         if line: lines.append(line)
+        return lines
+
+    def draw_runs(runs,align=None,indent=0,bullet=None,width_override=None,x_override=None):
+        nonlocal y
+        align=align if align in ("left","right","center","justify") else default_align
+        maxw=max(20,(width_override if width_override is not None else usable)-indent)
+        lines=wrap_runs(runs,maxw)
+        if not lines:
+            ensure(leading); y-=leading; return 1
         for li,line in enumerate(lines):
             ensure(leading)
             widths=[_run_width(word,run,float(run.get("size",base)),settings.get("font","Times New Roman")) for word,run in line]
-            spaces=max(0,len(line)-1); total=sum(widths); extra=max(0,maxw-total) if align=="justify" and li<len(lines)-1 and spaces else 0
+            natural=[_run_width(" ",line[i][1],float(line[i][1].get("size",base)),settings.get("font","Times New Roman")) for i in range(max(0,len(line)-1))]
+            natural_total=sum(natural); spaces=len(natural); total=sum(widths)
+            extra=max(0,maxw-total-natural_total) if align=="justify" and li<len(lines)-1 and spaces else 0
             gap=extra/spaces if spaces else 0
-            linew=total+gap*spaces
-            x=left+indent
-            if align=="center": x+=max(0,(maxw-linew)/2)
-            elif align=="right": x+=max(0,maxw-linew)
+            linew=total+natural_total+extra
+            x=(x_override if x_override is not None else left)+indent
+            if x_override is None:
+                if align=="center": x+=max(0,(maxw-linew)/2)
+                elif align=="right": x+=max(0,maxw-linew)
             if bullet and li==0:
                 commands.append(f"BT /TR {base:.2f} Tf {left+indent-12:.2f} {y:.2f} Td ({_esc(bullet)}) Tj ET")
             for idx,(word,run) in enumerate(line):
-                fs=float(run.get("size",base)); text_cmd(word,x,y,run,fs)
+                text_cmd(word,x,y,run,float(run.get("size",base)))
                 x+=widths[idx]+(natural[idx]+gap if idx<spaces else 0)
             y-=leading
+        return len(lines)
+
+    def draw_table(block):
+        nonlocal y
+        rows=block.get("rows",[])
+        if not rows:return
+        cols=max(1,max((len(r) for r in rows),default=1))
+        cw=usable/cols
+        pad=5
+        for row in rows:
+            cell_runs=[cell if isinstance(cell,list) else [{"text":str(cell)}] for cell in row]
+            wrapped=[wrap_runs(cell,max(20,cw-pad*2)) for cell in cell_runs]
+            line_count=max(1,max((len(v) for v in wrapped),default=1))
+            row_h=max(24,line_count*leading+pad*2)
+            ensure(row_h)
+            top_y=y
+            for ci in range(cols):
+                x=left+ci*cw
+                commands.append(f"0 0 0 RG 0.6 w {x:.2f} {top_y-row_h:.2f} {cw:.2f} {row_h:.2f} re S")
+                cell_lines=wrapped[ci] if ci<len(wrapped) else []
+                for li,line in enumerate(cell_lines):
+                    baseline=top_y-pad-10-li*leading
+                    xx=x+pad
+                    for wi,(word,run) in enumerate(line):
+                        fs=float(run.get("size",base))
+                        text_cmd(word,xx,baseline,run,fs)
+                        xx+=_run_width(word,run,fs,settings.get("font","Times New Roman"))
+                        if wi<len(line)-1: xx+=_run_width(" ",run,fs,settings.get("font","Times New Roman"))
+            y-=row_h
     def block_text(block):
         return block.get("runs",[])
     def draw_table(block):
