@@ -150,6 +150,7 @@ function exec(cmd,val=null){
  saveSelection();scheduleSave();updateStats()
 }
 document.querySelectorAll("[data-cmd]").forEach(b=>b.onclick=()=>exec(b.dataset.cmd));
+$("blockStyle").onchange=e=>exec("formatBlock",e.target.value);
 $("fontName").onmousedown=saveSelection;
 $("fontName").onchange=e=>exec("fontName",e.target.value);
 $("fontSize").onmousedown=saveSelection;
@@ -165,7 +166,13 @@ async function newDoc(){if(dirty)await saveDoc();const d=await api("/api/docs",{
 $("newBtn").onclick=newDoc;$("refreshBtn").onclick=refreshDocs;$("duplicateBtn").onclick=async()=>{if(!current)return;try{const d=await api("/api/docs/"+current.id+"/duplicate",{method:"POST",body:"{}"});await openDoc(d.id)}catch(e){alert(e.message)}};$("deleteBtn").onclick=async()=>{if(!current||!confirm("Delete this document permanently?"))return;try{await api("/api/docs/"+current.id,{method:"DELETE"});try{localStorage.removeItem("kage-doc-backup-"+current.id)}catch(e){}current=null;const d=await api("/api/docs");if(d.documents.length)await openDoc(d.documents[0].id);else await newDoc();await refreshDocs()}catch(e){alert(e.message)}};
 $("docname").oninput=()=>{if(current){scheduleSave();refreshDocs()}};
 $("editor").addEventListener("input",()=>{scheduleSave();updateStats()});
-$("editor").addEventListener("paste",()=>setTimeout(()=>{scheduleSave();updateStats()},50));
+$("editor").addEventListener("paste",e=>{
+ e.preventDefault();
+ const text=(e.clipboardData||window.clipboardData).getData("text/plain");
+ restoreSelection();
+ document.execCommand("insertText",false,text);
+ scheduleSave();updateStats();saveSelection();
+});
 $("tableBtn").onclick=()=>{const r=prompt("Rows (1–20)","3");if(!r)return;const c=prompt("Columns (1–10)","3");if(!c)return;let h="<table><tbody>";for(let i=0;i<Math.min(20,Math.max(1,+r));i++){h+="<tr>";for(let j=0;j<Math.min(10,Math.max(1,+c));j++)h+="<td><br></td>";h+="</tr>"}h+="</tbody></table><p><br></p>";exec("insertHTML",h)};
 $("imageBtn").onclick=()=>$("imageFile").click();
 $("imageFile").onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{const im=new Image();im.onload=()=>{const cv=document.createElement("canvas");const scale=Math.min(1,1400/im.width,1400/im.height);cv.width=im.width*scale;cv.height=im.height*scale;cv.getContext("2d").drawImage(im,0,0,cv.width,cv.height);exec("insertHTML",'<img src="'+cv.toDataURL("image/jpeg",.82)+'" alt="Inserted image">')};im.src=rd.result};rd.readAsDataURL(f);e.target.value=""};
