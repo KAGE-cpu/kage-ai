@@ -114,7 +114,8 @@ def _path(doc_id):
 
 def get_document(doc_id):
     """Return a stored canonical JSON document, or None when it does not exist."""
-    p=_path(doc_id)
+    try: p=_path(doc_id)
+    except ValueError: return None
     if not p.exists(): return None
     try: return normalize_doc(json.loads(p.read_text(encoding="utf-8")))
     except (OSError,ValueError,TypeError,json.JSONDecodeError): return None
@@ -139,7 +140,8 @@ def create_document(title="Untitled document"):
 
 def delete_document(doc_id):
     """Delete one document from local storage."""
-    p=_path(doc_id)
+    try: p=_path(doc_id)
+    except ValueError: return False
     if p.exists(): p.unlink(); return True
     return False
 
@@ -222,6 +224,11 @@ class Handler(BaseHTTPRequestHandler):
         return value
     def do_GET(self):
         path=unquote(urlparse(self.path).path)
+        if path.startswith("/exports/"):
+            name=Path(path).name
+            target=(EXPORTS/name).resolve()
+            if target.parent!=EXPORTS.resolve() or not target.is_file(): return self.send_json(404,{"error":"PDF not found"})
+            return self.send_data(200,target.read_bytes(),"application/pdf")
         if path=="/api/docs": return self.send_json(200,{"documents":list_documents()})
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})(/export(?:\\.pdf)?)?",path)
         if m:
@@ -257,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
             if not d: return self.send_json(404,{"error":"Document not found"})
             filename=re.sub(r"[^\\w .-]","_",str(data.get("filename") or d["title"]))[:120]
             out=export_pdf(ident,EXPORTS/(filename+".pdf"))
-            return self.send_json(200,{"url":"/api/docs/"+ident+"/export.pdf","filename":out.name})
+            return self.send_json(200,{"url":"/exports/"+out.name,"filename":out.name})
         except Exception as e: return self.send_json(400,{"error":str(e)})
     def do_PUT(self):
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})",urlparse(self.path).path)
