@@ -46,6 +46,22 @@ class KageDocsTests(unittest.TestCase):
             main.delete_document(copy["id"])
         finally: main.delete_document(d["id"])
 
+    def test_shared_text_tools_cover_list_and_table_runs(self):
+        d=main.create_document("Structured tools")
+        try:
+            d["blocks"]=[
+                {"type":"list","items":[[{"text":"listword"}]]},
+                {"type":"table","rows":[[[{"text":"cellword"}]]]}
+            ]
+            main._save(d)
+            main.replace_text(d["id"],"word","text")
+            main.apply_style_to_range(d["id"],0,8,{"bold":True})
+            saved=main.get_document(d["id"])
+            self.assertEqual(saved["blocks"][0]["items"][0][0]["text"],"listtext")
+            self.assertTrue(saved["blocks"][0]["items"][0][0]["bold"])
+            self.assertEqual(saved["blocks"][1]["rows"][0][0][0]["text"],"celltext")
+        finally: main.delete_document(d["id"])
+
     def test_pdf_long_bond_and_multi_page(self):
         blocks=[{"type":"paragraph","align":"justify","runs":[{"text":("This is a paragraph with multiple words to exercise real word spacing and wrapping. ")*180}]}]
         d={"title":"PDF","settings":main.DEFAULT_SETTINGS,"blocks":blocks}
