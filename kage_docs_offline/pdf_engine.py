@@ -12,14 +12,19 @@ _ASCII=[250,333,408,500,500,833,778,180,333,333,500,564,250,333,250,278,
         556,722,667,556,611,722,722,944,722,722,611,333,278,333,469,500,
         333,444,500,444,500,444,333,500,500,278,278,500,278,778,500,500,
         500,500,333,389,278,500,500,722,500,500,444,480,200,480,541]
+# Exact Times-Bold AFM advances for ASCII 32..126 (1000 em units).
+_TIMES_BOLD_ASCII=[250,333,555,500,500,1000,833,333,333,333,500,570,250,333,250,278,
+ 500,500,500,500,500,500,500,500,500,500,333,333,570,570,570,500,
+ 930,722,667,722,722,667,611,778,778,389,500,778,667,944,722,778,
+ 611,778,722,556,667,722,722,1000,722,722,667,333,278,333,581,500,
+ 333,500,556,444,556,444,333,500,556,278,333,556,278,833,556,500,
+ 556,556,444,389,333,556,500,722,500,500,444,394,220,394,520]
 def _glyph(c,bold=False,italic=False):
     cp=ord(c)
     if cp==32: return 250
     if 33<=cp<=126:
-        base=_ASCII[cp-32]
-        if bold: base=round(base*(1.015 if c not in "MW" else 1.0))
-        if italic: base=round(base*1.0)
-        return base
+        if bold:return _TIMES_BOLD_ASCII[cp-32]
+        return _ASCII[cp-32]
     # WinAnsi punctuation/Latin-1 fallback metrics. Unsupported Unicode is mapped to '?'.
     ext={160:250,161:333,162:500,163:500,164:500,165:500,166:200,167:500,168:333,169:760,
          170:276,171:500,172:564,173:333,174:760,175:333,176:400,177:564,178:300,179:300,
@@ -228,6 +233,10 @@ def render_pdf(document,output):
         draw_runs(runs,block.get("align"))
         y-=float(block.get("spacing",settings.get("paragraphSpacing",8)))*.35
     if commands or not pages: pages.append(commands)
+    if settings.get("pageNumbers"):
+        for page_no,page_commands in enumerate(pages,1):
+            label=f"{page_no}"
+            page_commands.append(f"BT /TR 9 Tf {pw/2-3:.2f} {max(18,bottom/2):.2f} Td ({label}) Tj ET")
     writer=PDFWriter()
     fonts={}
     for key,name in (("TR","Times-Roman"),("TB","Times-Bold"),("TI","Times-Italic"),("TBI","Times-BoldItalic"),("HR","Helvetica"),("HB","Helvetica-Bold"),("HI","Helvetica-Oblique"),("HBI","Helvetica-BoldOblique"),("CR","Courier"),("CB","Courier-Bold"),("CI","Courier-Oblique"),("CBI","Courier-BoldOblique")):
