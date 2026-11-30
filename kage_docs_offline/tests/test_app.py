@@ -134,6 +134,32 @@ class KageDocsTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(),source.read_bytes())
             self.assertEqual(destination.parent.name,"device-downloads")
 
+    def test_pdf_preserves_all_sections_line_breaks_and_selective_bold(self):
+        blocks=[
+            {"type":"paragraph","runs":[{"text":"Opening sentence","bold":True}]},
+            {"type":"paragraph","runs":[{"text":"Normal paragraph one\\nNormal paragraph two"}]},
+        ]
+        blocks.extend(
+            {"type":"paragraph","runs":[{"text":f"Section {i}: complete document content"}]}
+            for i in range(1,90)
+        )
+        blocks.append({"type":"paragraph","runs":[{"text":"FINAL SECTION END MARKER"}]})
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/"fidelity.pdf"
+            render_pdf({"settings":main.DEFAULT_SETTINGS,"blocks":blocks},p)
+            raw=p.read_bytes()
+            self.assertIn(b"(Opening) Tj",raw)
+            self.assertIn(b"(Normal) Tj",raw)
+            self.assertIn(b"(paragraph) Tj",raw)
+            self.assertIn(b"(FINAL) Tj",raw)
+            self.assertIn(b"BT /TB 12.00 Tf",raw)
+            self.assertIn(b"BT /TR 12.00 Tf",raw)
+            self.assertGreater(len(re.findall(rb"/Type /Page ",raw)),1)
+            # Explicit newlines must create separate text lines, not disappear.
+            self.assertIn(b"(two) Tj",raw)
+            self.assertIn(b"(Section) Tj",raw)
+            self.assertIn(b"(marker) Tj",raw)
+
     def test_empty_document_exports(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder)/"empty.pdf"
