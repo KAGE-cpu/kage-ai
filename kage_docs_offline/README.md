@@ -64,4 +64,4 @@ Back up the entire `docs/` directory. Each document is a separate UTF-8 JSON fil
 - `docs/`: created automatically for document JSON files.
 - `exports/`: created automatically for generated PDFs.
 
-The project includes a GitHub Actions workflow that checks Python syntax and runs the unit tests. A passing hosted check does not replace final testing on the target Android phone.
+The project includes a GitHub Actions workflow that checks Python syntax, runs the unit tests, and packages a downloadable ZIP artifact. A passing hosted check does not replace final testing on the target Android phone.
