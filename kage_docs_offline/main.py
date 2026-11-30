@@ -183,11 +183,15 @@ def replace_text(doc_id,old,new):
     """Replace literal text across text runs while retaining run formatting."""
     d=get_document(doc_id)
     if not d: return None
+    if not str(old): return _save(d)
     for block in d["blocks"]:
-        for run in block.get("runs",[]): run["text"]=run["text"].replace(str(old),str(new))
+        groups=[]
+        if "runs" in block: groups.append(block["runs"])
+        groups.extend(block.get("items",[]))
         for row in block.get("rows",[]):
-            for cell in row:
-                for run in cell: run["text"]=run["text"].replace(str(old),str(new))
+            groups.extend(row)
+        for group in groups:
+            for run in group: run["text"]=run["text"].replace(str(old),str(new))
     return _save(d)
 
 def apply_style_to_range(doc_id,start,end,style):
@@ -197,11 +201,16 @@ def apply_style_to_range(doc_id,start,end,style):
     keys=("bold","italic","underline","strike","color","highlight","font","size","sup","sub")
     offset=0
     for block in d["blocks"]:
-        for run in block.get("runs",[]):
-            a,b=offset,offset+len(run["text"]); offset=b
-            if b>start and a<end:
-                for k in keys:
-                    if k in style: run[k]=style[k]
+        groups=[]
+        if "runs" in block: groups.append(block["runs"])
+        groups.extend(block.get("items",[]))
+        for row in block.get("rows",[]): groups.extend(row)
+        for group in groups:
+            for run in group:
+                a,b=offset,offset+len(run["text"]); offset=b
+                if b>start and a<end:
+                    for k in keys:
+                        if k in style: run[k]=style[k]
     return _save(d)
 
 def export_pdf(doc_id,output_path=None):
@@ -209,7 +218,7 @@ def export_pdf(doc_id,output_path=None):
     d=get_document(doc_id)
     if not d: raise FileNotFoundError("Document not found")
     from pdf_engine import render_pdf
-    name=re.sub(r"[^\\w .-]","_",d["title"])[:100] or "document"
+    name="".join(ch if ch.isalnum() or ch in " .-_" else "_" for ch in d["title"])[:100].strip(" .") or "document"
     out=Path(output_path) if output_path else EXPORTS/(name+".pdf")
     out.parent.mkdir(parents=True,exist_ok=True); render_pdf(d,out); return out
 
