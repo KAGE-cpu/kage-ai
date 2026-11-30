@@ -127,7 +127,7 @@ def render_pdf(document,output):
         tokens=[]
         for run in runs:
             raw=str(run.get("text",""))
-            for part in re.findall(r"\\S+\\s*|\\s+",raw):
+            for part in re.findall(r"\S+\s*|\s+",raw):
                 if part.strip(): tokens.append((part.strip(),run))
         lines=[]; line=[]; width=0
         for word,run in tokens:
