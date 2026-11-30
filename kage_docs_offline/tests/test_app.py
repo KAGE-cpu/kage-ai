@@ -85,8 +85,8 @@ class KageDocsTests(unittest.TestCase):
         self.assertEqual(_winansi("café — “work”"),"café — “work”")
         self.assertEqual(_winansi("漢"),"?")
         from pdf_engine import _esc
-        self.assertEqual(_esc("café €"),r"caf\\351 \\200")
-        self.assertEqual(_esc("(a)\\b"),r"\\(a\\)\\\\b")
+        self.assertEqual(_esc("café €"),r"caf\351 \200")
+        self.assertEqual(_esc("(a)\\b"),r"\(a\)\\b")
 
     def test_empty_document_exports(self):
         with tempfile.TemporaryDirectory() as folder:
