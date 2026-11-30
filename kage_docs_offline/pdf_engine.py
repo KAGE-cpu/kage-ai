@@ -157,10 +157,10 @@ def render_pdf(document,output):
         # Previously whitespace-only tokens (including newlines) were discarded.
         lines=[]; line=[]; width=0
         for run in runs:
-            raw=str(run.get("text","")).replace("\\r","")
-            chunks=raw.split("\\n")
+            raw=str(run.get("text","")).replace("\r","")
+            chunks=raw.split("\n")
             for chunk_index,chunk in enumerate(chunks):
-                for part in re.findall(r"\\S+\\s*|\\s+",chunk):
+                for part in re.findall(r"\S+\s*|\s+",chunk):
                     if not part.strip(): continue
                     word=part.strip()
                     fs=float(run.get("size",base))
