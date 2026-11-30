@@ -70,6 +70,8 @@ class KageDocsTests(unittest.TestCase):
             self.assertTrue(raw.startswith(b"%PDF-1.4"))
             self.assertIn(b"/MediaBox [0 0 612.00 936.00]",raw)
             self.assertIn(b"%%EOF",raw)
+            self.assertIn(b"/Type /Pages /Kids [",raw)
+            self.assertRegex(raw,rb"/Type /Pages /Kids \[[0-9 ]+0 R[0-9 ]*\] /Count [0-9]+")
             self.assertGreater(len(re.findall(rb"/Type /Page ",raw)),1)
             marker=raw.rfind(b"startxref")
             xref_offset=int(raw[marker+9:].strip().splitlines()[0])
