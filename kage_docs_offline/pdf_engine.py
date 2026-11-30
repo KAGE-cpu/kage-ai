@@ -153,20 +153,26 @@ def render_pdf(document,output):
             yy=baseline-(2 if run.get("underline") else fs*.3)
             commands.append(f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} RG 0.6 w {x:.2f} {yy:.2f} m {x+w:.2f} {yy:.2f} l S")
     def wrap_runs(runs,maxw):
-        tokens=[]
-        for run in runs:
-            raw=str(run.get("text",""))
-            for part in re.findall(r"\S+\s*|\s+",raw):
-                if part.strip(): tokens.append((part.strip(),run))
+        # Keep explicit editor line breaks as hard line breaks in the PDF.
+        # Previously whitespace-only tokens (including newlines) were discarded.
         lines=[]; line=[]; width=0
-        for word,run in tokens:
-            fs=float(run.get("size",base))
-            ww=_run_width(word,run,fs,settings.get("font","Times New Roman"))
-            sw=_run_width(" ",line[-1][1],float(line[-1][1].get("size",base)),settings.get("font","Times New Roman")) if line else 0
-            if line and width+sw+ww>maxw:
-                lines.append(line); line=[]; width=0; sw=0
-            line.append((word,run)); width+=sw+ww
-        if line: lines.append(line)
+        for run in runs:
+            raw=str(run.get("text","")).replace("\\r","")
+            chunks=raw.split("\\n")
+            for chunk_index,chunk in enumerate(chunks):
+                for part in re.findall(r"\\S+\\s*|\\s+",chunk):
+                    if not part.strip(): continue
+                    word=part.strip()
+                    fs=float(run.get("size",base))
+                    ww=_run_width(word,run,fs,settings.get("font","Times New Roman"))
+                    sw=_run_width(" ",line[-1][1],float(line[-1][1].get("size",base)),settings.get("font","Times New Roman")) if line else 0
+                    if line and width+sw+ww>maxw:
+                        lines.append(line); line=[]; width=0; sw=0
+                    line.append((word,run)); width+=sw+ww
+                if chunk_index < len(chunks)-1:
+                    # An empty line is meaningful: it preserves consecutive newlines.
+                    lines.append(line); line=[]; width=0
+        if line or not lines: lines.append(line)
         return lines
 
     def draw_runs(runs,align=None,indent=0,bullet=None,width_override=None,x_override=None):
