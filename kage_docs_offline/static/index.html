@@ -152,8 +152,13 @@ async function exportPdf(preview=false){
  const chapter=prompt("Activity / chapter title",remembered.chapter||"Chapter 4 Activities");if(chapter===null)return;
  try{localStorage.setItem("kage-doc-export-name",JSON.stringify({surname,first,chapter}))}catch(e){}
  const filename=[surname.trim(),first.trim(),chapter.trim()].filter(Boolean).join("_");
- try{const r=await api("/api/docs/"+current.id+"/export",{method:"POST",body:JSON.stringify({filename})});
- if(preview)window.open(r.url,"_blank");else location.href=r.url;
+ try{
+  const response=await fetch("/api/docs/"+current.id+"/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename})});
+  if(!response.ok)throw Error("PDF generation failed ("+response.status+")");
+  const blob=await response.blob(),url=URL.createObjectURL(blob);
+  if(preview){const tab=window.open(url,"_blank");if(!tab)alert("Allow pop-ups to preview the PDF.");}
+  else{const a=document.createElement("a");a.href=url;a.download=filename+".pdf";document.body.appendChild(a);a.click();a.remove();}
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
  }catch(e){alert("PDF export failed: "+e.message)}
 }
 $("pdfBtn").onclick=()=>exportPdf(false);$("previewBtn").onclick=()=>exportPdf(true);
