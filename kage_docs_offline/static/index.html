@@ -94,7 +94,24 @@ function htmlToBlocks(root){
   if(t==="hr"){out.push({type:"hr",align:"inherit"});return}
   if(t==="ul"||t==="ol"){out.push({type:"list",ordered:t==="ol",align:"inherit",items:Array.from(el.children).filter(x=>x.tagName==="LI").map(x=>domRuns(x))});return}
   if(["p","div","h1","h2","h3"].includes(t)){
-   if(t==="div"&&el.children.length&&Array.from(el.children).every(x=>["P","DIV","H1","H2","H3","UL","OL","TABLE"].includes(x.tagName))){Array.from(el.children).forEach(visit);return}
+   const blockTags=["P","DIV","H1","H2","H3","UL","OL","TABLE"];
+   const hasNestedBlocks=Array.from(el.children).some(x=>blockTags.includes(x.tagName));
+   if(hasNestedBlocks){
+    let inlineNodes=[];
+    const flushInline=()=>{
+     if(!inlineNodes.length)return;
+     const temp=document.createElement("div");
+     temp.style.textAlign=el.style.textAlign||"";
+     inlineNodes.forEach(n=>temp.appendChild(n.cloneNode(true)));
+     addParagraph(temp);inlineNodes=[];
+    };
+    Array.from(el.childNodes).forEach(node=>{
+     if(node.nodeType===Node.ELEMENT_NODE&&blockTags.includes(node.tagName)){
+      flushInline();visit(node);
+     }else inlineNodes.push(node);
+    });
+    flushInline();return;
+   }
    addParagraph(el,t.startsWith("h")?"heading":"paragraph",t==="h1"?1:t==="h2"?2:3);return;
   }
   Array.from(el.children).forEach(visit);
