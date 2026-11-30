@@ -88,7 +88,7 @@ def _color(value,default=(0,0,0)):
 def _font(run,default_font="Times New Roman"):
     family=str(run.get("font",default_font)).lower()
     prefix="H" if family=="arial" else ("C" if family=="courier new" else "T")
-    return prefix+("B" if run.get("bold") else "")+("I" if run.get("italic") else "")
+    return prefix+("B" if run.get("bold") else "")+("I" if run.get("italic") else "") if (run.get("bold") or run.get("italic")) else prefix+"R"
 def _run_width(text,run,size,default_font="Times New Roman"):
     family=str(run.get("font",default_font)).lower()
     if family=="courier new": return len(_winansi(text))*600*size/1000
