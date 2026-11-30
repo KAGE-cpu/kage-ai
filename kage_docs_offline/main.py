@@ -21,7 +21,9 @@ def _uuid(value):
     except (ValueError, TypeError, AttributeError): return None
 
 def _safe_title(value):
-    return re.sub(r'[\\x00-\\x1f/\\\\]', ' ', str(value or "Untitled document")).strip()[:120] or "Untitled document"
+    raw = str(value or "Untitled document")
+    cleaned = "".join(ch if ord(ch) >= 32 and ch not in "/\\\\:" else " " for ch in raw)
+    return cleaned.strip()[:120] or "Untitled document"
 
 def normalize_settings(value):
     value = value if isinstance(value, dict) else {}
@@ -263,7 +265,8 @@ class Handler(BaseHTTPRequestHandler):
                 d=rename_document(ident,data.get("title")); return self.send_json(200,d) if d else self.send_json(404,{"error":"Document not found"})
             d=get_document(ident)
             if not d: return self.send_json(404,{"error":"Document not found"})
-            filename=re.sub(r"[^\\w .-]","_",str(data.get("filename") or d["title"]))[:120]
+            raw_name=str(data.get("filename") or d["title"])
+            filename="".join(ch if ch.isalnum() or ch in " .-_" else "_" for ch in raw_name)[:120].strip(" .") or "homework"
             out=export_pdf(ident,EXPORTS/(filename+".pdf"))
             payload=out.read_bytes()
             try: shutil.copy2(out,Path("/storage/emulated/0/Download")/out.name)
