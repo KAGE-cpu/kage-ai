@@ -74,6 +74,8 @@ class KageDocsTests(unittest.TestCase):
         self.assertAlmostEqual(_run_width("a",{"bold":True},12),6.0,places=2)
         self.assertAlmostEqual(_run_width("W",{"bold":True},12),12.0,places=2)
         self.assertAlmostEqual(_run_width("i",{"italic":True},12),3.336,places=2)
+        self.assertAlmostEqual(_run_width("A",{"font":"Arial"},12),8.004,places=2)
+        self.assertAlmostEqual(_run_width("A",{"font":"Arial","bold":True},12),8.664,places=2)
 
     def test_pdf_special_characters_and_base14_family_mapping(self):
         from pdf_engine import _font, _winansi
@@ -82,6 +84,9 @@ class KageDocsTests(unittest.TestCase):
         self.assertEqual(_font({"font":"Courier New","bold":True}),"CB")
         self.assertEqual(_winansi("café — “work”"),"café — “work”")
         self.assertEqual(_winansi("漢"),"?")
+        from pdf_engine import _esc
+        self.assertEqual(_esc("café €"),r"caf\\351 \\200")
+        self.assertEqual(_esc("(a)\\b"),r"\\(a\\)\\\\b")
 
     def test_empty_document_exports(self):
         with tempfile.TemporaryDirectory() as folder:
