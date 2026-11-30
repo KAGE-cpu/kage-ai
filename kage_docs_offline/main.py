@@ -1,188 +1,279 @@
 #!/usr/bin/env python3
-"""KAGE DOCS Offline — standard-library-only local document editor."""
+"""KAGE DOCS Offline. Standard-library HTTP server, JSON storage and reusable tools."""
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-import json, uuid, time, re, os, shutil, html
+import base64, json, re, shutil, time, uuid, os
 
 ROOT = Path(__file__).resolve().parent
 DOCS = ROOT / "docs"
 STATIC = ROOT / "static"
-DOCS.mkdir(exist_ok=True)
-STATIC.mkdir(exist_ok=True)
+EXPORTS = ROOT / "exports"
+for folder in (DOCS, STATIC, EXPORTS):
+    folder.mkdir(parents=True, exist_ok=True)
 HOST, PORT = "127.0.0.1", 8080
+PAPER_SIZES = {"long": (612, 936), "letter": (612, 792), "a4": (595.28, 841.89), "legal": (612, 1008)}
 DEFAULT_SETTINGS = {"paper":"long","margins":{"top":1,"right":1,"bottom":1,"left":1},
-                    "font":"Times New Roman","size":12,"lineSpacing":1.5,"align":"justify",
-                    "paragraphSpacing":8,"pageNumbers":False}
+ "font":"Times New Roman","size":12,"lineSpacing":1.5,"align":"justify","paragraphSpacing":8,"pageNumbers":False}
 
-def clean_id(value):
-    value = str(value or "")
-    return value if re.fullmatch(r"[a-f0-9-]{36}", value) else None
+def _uuid(value):
+    try: return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError): return None
 
-def doc_path(doc_id):
-    return DOCS / (doc_id + ".json")
+def _safe_title(value):
+    return re.sub(r'[\\x00-\\x1f/\\\\]', ' ', str(value or "Untitled document")).strip()[:120] or "Untitled document"
+
+def normalize_settings(value):
+    value = value if isinstance(value, dict) else {}
+    out = dict(DEFAULT_SETTINGS)
+    for key in ("paper","font","size","lineSpacing","align","paragraphSpacing","pageNumbers"):
+        if key in value: out[key] = value[key]
+    out["paper"] = out["paper"] if out["paper"] in PAPER_SIZES else "long"
+    out["font"] = str(out["font"])[:80]
+    out["size"] = max(6, min(72, float(out["size"])))
+    out["lineSpacing"] = max(1, min(2, float(out["lineSpacing"])))
+    out["paragraphSpacing"] = max(0, min(72, float(out["paragraphSpacing"])))
+    out["align"] = out["align"] if out["align"] in ("left","center","right","justify") else "justify"
+    margins = value.get("margins", {})
+    out["margins"] = {k:max(.25,min(2.0,float(margins.get(k,1)))) for k in ("top","right","bottom","left")} if isinstance(margins,dict) else dict(DEFAULT_SETTINGS["margins"])
+    out["pageNumbers"] = bool(out["pageNumbers"])
+    return out
+
+def normalize_run(run):
+    if not isinstance(run, dict): run = {"text":str(run)}
+    text = str(run.get("text",""))[:100000]
+    out = {"text":text}
+    for key in ("bold","italic","underline","strike","sup","sub"):
+        out[key] = bool(run.get(key,False))
+    for key in ("color","highlight","font"):
+        if run.get(key) is not None:
+            val = str(run[key])[:80]
+            if key in ("color","highlight") and not re.fullmatch(r"#[0-9a-fA-F]{6}",val): continue
+            out[key] = val
+    if run.get("size") is not None:
+        try: out["size"] = max(6,min(72,float(run["size"])))
+        except (TypeError,ValueError): pass
+    return out
+
+def normalize_block(block):
+    if not isinstance(block,dict): raise ValueError("Each block must be an object")
+    kind = block.get("type","paragraph")
+    if kind not in ("paragraph","heading","list","table","image","pagebreak","hr"): raise ValueError("Unsupported block type")
+    out = {"type":kind,"align":block.get("align","inherit")}
+    if out["align"] not in ("inherit","left","center","right","justify"): out["align"]="inherit"
+    if kind in ("paragraph","heading","list"):
+        out["runs"]=[normalize_run(x) for x in block.get("runs",[])[:1000]]
+        if kind=="heading": out["level"]=max(1,min(3,int(block.get("level",1))))
+        if kind=="list":
+            out["ordered"]=bool(block.get("ordered",False))
+            out["items"]=[ [normalize_run(r) for r in item[:1000]] for item in block.get("items",[])[:500] if isinstance(item,list)]
+        out["spacing"]=max(0,min(72,float(block.get("spacing",0))))
+    elif kind=="table":
+        rows=block.get("rows",[])
+        out["rows"]=[[ [normalize_run(r) for r in cell[:200]] if isinstance(cell,list) else [normalize_run({"text":cell})] for cell in row[:20]] for row in rows[:100] if isinstance(row,list)]
+    elif kind=="image":
+        src=str(block.get("src",""))
+        if not src.startswith("data:image/jpeg;base64,") or len(src)>5_000_000: src=""
+        out.update({"src":src,"width":max(20,min(1200,int(block.get("width",480)))),"alt":str(block.get("alt","Image"))[:200]})
+    return out
 
 def normalize_doc(data):
-    if not isinstance(data, dict): raise ValueError("Document must be an object")
-    title = str(data.get("title", "Untitled document"))[:120].strip() or "Untitled document"
-    settings = dict(DEFAULT_SETTINGS)
-    incoming = data.get("settings", {})
-    if isinstance(incoming, dict):
-        for key in ("paper","font","size","lineSpacing","align","paragraphSpacing","pageNumbers"):
-            if key in incoming: settings[key] = incoming[key]
-        if isinstance(incoming.get("margins"), dict):
-            settings["margins"] = {k:max(0.25,min(2.0,float(incoming["margins"].get(k,1)))) for k in ("top","right","bottom","left")}
-    settings["paper"] = settings["paper"] if settings["paper"] in ("long","letter","a4","legal") else "long"
-    settings["size"] = max(6,min(72,int(settings["size"])))
-    settings["lineSpacing"] = max(1,min(3,float(settings["lineSpacing"])))
-    settings["align"] = settings["align"] if settings["align"] in ("left","center","right","justify") else "justify"
-    blocks = data.get("blocks", [])
-    if not isinstance(blocks,list): blocks=[]
-    # Editor HTML is the canonical rich-text payload; keep it bounded and remove executable content.
-    body = str(data.get("html",""))[:2_000_000]
-    body = re.sub(r"(?is)<(script|style|iframe|object|embed)[^>]*>.*?</\1\s*>", "", body)
-    body = re.sub(r'(?i)\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', "", body)
-    body = re.sub(r'(?i)javascript\s*:', "", body)
-    return {"id":str(data.get("id") or uuid.uuid4()),"title":title,"settings":settings,
-            "html":body,"blocks":blocks[:5000],"updated":int(data.get("updated") or time.time()),"created":int(data.get("created") or time.time())}
+    if not isinstance(data,dict): raise ValueError("Document must be an object")
+    blocks=data.get("blocks",[])
+    if not isinstance(blocks,list) or len(blocks)>5000: raise ValueError("Invalid document blocks")
+    # One-time compatibility migration for documents from the earlier HTML prototype.
+    if not blocks and data.get("html"):
+        from html.parser import HTMLParser
+        class P(HTMLParser):
+            def __init__(self): super().__init__(); self.blocks=[]; self.buf=[]; self.bold=False; self.italic=False; self.under=False; self.tag="paragraph"
+            def flush(self):
+                if self.buf:
+                    self.blocks.append({"type":self.tag,"runs":[{"text":"".join(self.buf),"bold":self.bold,"italic":self.italic,"underline":self.under}]}); self.buf=[]
+            def handle_starttag(self,t,a):
+                if t in ("p","div","h1","h2","h3","li"):
+                    self.flush(); self.tag="heading" if t.startswith("h") else ("list" if t=="li" else "paragraph")
+                elif t in ("b","strong"): self.bold=True
+                elif t in ("i","em"): self.italic=True
+                elif t=="u": self.under=True
+                elif t=="br": self.flush()
+            def handle_endtag(self,t):
+                if t in ("p","div","h1","h2","h3","li"): self.flush(); self.tag="paragraph"
+                elif t in ("b","strong"): self.bold=False
+                elif t in ("i","em"): self.italic=False
+                elif t=="u": self.under=False
+            def handle_data(self,d): self.buf.append(d)
+        p=P(); p.feed(str(data.get("html",""))[:2_000_000]); p.flush(); blocks=p.blocks
+    return {"id":_uuid(data.get("id")) or str(uuid.uuid4()),"title":_safe_title(data.get("title")),
+      "settings":normalize_settings(data.get("settings")),"blocks":[normalize_block(b) for b in blocks],
+      "created":int(data.get("created") or time.time()),"updated":int(data.get("updated") or time.time())}
 
-def load_doc(doc_id):
-    p=doc_path(doc_id)
+def _path(doc_id):
+    ident=_uuid(doc_id)
+    if not ident: raise ValueError("Invalid document ID")
+    return DOCS/(ident+".json")
+
+def get_document(doc_id):
+    """Return a stored canonical JSON document, or None when it does not exist."""
+    p=_path(doc_id)
     if not p.exists(): return None
     try: return normalize_doc(json.loads(p.read_text(encoding="utf-8")))
-    except Exception: return None
+    except (OSError,ValueError,TypeError,json.JSONDecodeError): return None
 
-def save_doc(data):
-    data=dict(data); data["updated"]=int(time.time())
-    doc=normalize_doc(data); doc_path(doc["id"]).write_text(json.dumps(doc,ensure_ascii=False,indent=2),encoding="utf-8")
+def _save(data):
+    doc=normalize_doc(data); doc["updated"]=int(time.time())
+    path=_path(doc["id"]); temp=path.with_suffix(".tmp")
+    temp.write_text(json.dumps(doc,ensure_ascii=False,indent=2),encoding="utf-8"); temp.replace(path)
     return doc
 
 def list_documents():
-    items=[]
+    """List recent documents, newest first."""
+    result=[]
     for p in DOCS.glob("*.json"):
-        d=load_doc(p.stem)
-        if d: items.append({k:d[k] for k in ("id","title","updated","created")})
-    return sorted(items,key=lambda x:x["updated"],reverse=True)
+        d=get_document(p.stem)
+        if d: result.append({k:d[k] for k in ("id","title","created","updated")})
+    return sorted(result,key=lambda x:x["updated"],reverse=True)
 
 def create_document(title="Untitled document"):
-    return save_doc({"id":str(uuid.uuid4()),"title":title,"html":"<p><br></p>","settings":DEFAULT_SETTINGS})
+    """Create a blank homework-formatted document."""
+    return _save({"id":str(uuid.uuid4()),"title":title,"settings":DEFAULT_SETTINGS,"blocks":[{"type":"paragraph","runs":[]}]})
 
 def delete_document(doc_id):
-    p=doc_path(doc_id)
+    """Delete one document from local storage."""
+    p=_path(doc_id)
     if p.exists(): p.unlink(); return True
     return False
 
 def rename_document(doc_id,title):
-    d=load_doc(doc_id)
+    """Rename a document without changing its contents."""
+    d=get_document(doc_id)
     if not d: return None
-    d["title"]=str(title)[:120]
-    return save_doc(d)
+    d["title"]=_safe_title(title); return _save(d)
 
 def duplicate_document(doc_id):
-    d=load_doc(doc_id)
+    """Create an independent copy of a document."""
+    d=get_document(doc_id)
     if not d: return None
-    d["id"]=str(uuid.uuid4()); d["title"]=d["title"]+" (copy)"; d["created"]=int(time.time())
-    return save_doc(d)
+    d["id"]=str(uuid.uuid4()); d["title"]=_safe_title(d["title"]+" copy"); d["created"]=int(time.time())
+    return _save(d)
 
-# Plain Python service functions are intentionally usable independently of HTTP.
-def get_document(doc_id): return load_doc(doc_id)
-def set_settings(doc_id, settings):
-    d=load_doc(doc_id)
+def set_settings(doc_id,settings):
+    """Update validated page and default text settings."""
+    d=get_document(doc_id)
     if not d: return None
-    d["settings"]=settings
-    return save_doc(d)
-def replace_text(doc_id, old, new):
-    d=load_doc(doc_id)
+    d["settings"]=normalize_settings(settings); return _save(d)
+
+def append_block(doc_id,block):
+    """Append one typed block to the canonical document."""
+    d=get_document(doc_id)
     if not d: return None
-    d["html"]=d["html"].replace(str(old),str(new))
-    return save_doc(d)
-def append_block(doc_id, block):
-    d=load_doc(doc_id)
+    d["blocks"].append(normalize_block(block)); return _save(d)
+
+def insert_block(doc_id,index,block):
+    """Insert a typed block at a zero-based position."""
+    d=get_document(doc_id)
     if not d: return None
-    d["html"] += str(block)[:100000]
-    return save_doc(d)
-def insert_block(doc_id, index, block):
-    return append_block(doc_id, block)
-def apply_style_to_range(doc_id, start, end, style):
-    # Range styling is performed by the browser Selection API; this helper preserves a callable service API.
-    d=load_doc(doc_id)
-    return d
-def export_pdf(doc_id, output_path=None):
-    d=load_doc(doc_id)
+    d["blocks"].insert(max(0,min(len(d["blocks"]),int(index))),normalize_block(block)); return _save(d)
+
+def replace_text(doc_id,old,new):
+    """Replace literal text across text runs while retaining run formatting."""
+    d=get_document(doc_id)
+    if not d: return None
+    for block in d["blocks"]:
+        for run in block.get("runs",[]): run["text"]=run["text"].replace(str(old),str(new))
+        for row in block.get("rows",[]):
+            for cell in row:
+                for run in cell: run["text"]=run["text"].replace(str(old),str(new))
+    return _save(d)
+
+def apply_style_to_range(doc_id,start,end,style):
+    """Apply a style to a linear text range in document run order."""
+    d=get_document(doc_id)
+    if not d: return None
+    keys=("bold","italic","underline","strike","color","highlight","font","size","sup","sub")
+    offset=0
+    for block in d["blocks"]:
+        for run in block.get("runs",[]):
+            a,b=offset,offset+len(run["text"]); offset=b
+            if b>start and a<end:
+                for k in keys:
+                    if k in style: run[k]=style[k]
+    return _save(d)
+
+def export_pdf(doc_id,output_path=None):
+    """Render a canonical JSON document to a PDF file."""
+    d=get_document(doc_id)
     if not d: raise FileNotFoundError("Document not found")
     from pdf_engine import render_pdf
-    out=Path(output_path) if output_path else ROOT/"exports"/(d["title"].replace("/","_")+".pdf")
-    out.parent.mkdir(exist_ok=True)
-    render_pdf(d,out)
-    return out
+    name=re.sub(r"[^\\w .-]","_",d["title"])[:100] or "document"
+    out=Path(output_path) if output_path else EXPORTS/(name+".pdf")
+    out.parent.mkdir(parents=True,exist_ok=True); render_pdf(d,out); return out
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="KAGEDocs/1.0"
+    server_version="KAGEDocs/2.0"
     def log_message(self,*args): pass
-    def send_bytes(self, code, payload, ctype):
-        self.send_response(code); self.send_header("Content-Type",ctype); self.send_header("Content-Length",str(len(payload)))
-        self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(payload)
-    def send_json(self,code,obj): self.send_bytes(code,json.dumps(obj,ensure_ascii=False).encode(), "application/json; charset=utf-8")
+    def send_data(self,status,data,ctype):
+        self.send_response(status); self.send_header("Content-Type",ctype); self.send_header("Content-Length",str(len(data))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(data)
+    def send_json(self,status,obj): self.send_data(status,json.dumps(obj,ensure_ascii=False).encode("utf-8"),"application/json; charset=utf-8")
     def body(self):
-        n=min(int(self.headers.get("Content-Length","0")),2_500_000)
-        return json.loads(self.rfile.read(n) or b"{}")
+        n=int(self.headers.get("Content-Length","0"))
+        if n<0 or n>6_000_000: raise ValueError("Request too large")
+        value=json.loads(self.rfile.read(n) or b"{}")
+        if not isinstance(value,dict): raise ValueError("JSON body must be an object")
+        return value
     def do_GET(self):
-        u=urlparse(self.path); path=unquote(u.path)
+        path=unquote(urlparse(self.path).path)
         if path=="/api/docs": return self.send_json(200,{"documents":list_documents()})
-        m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})",path)
+        m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})(/export(?:\\.pdf)?)?",path)
         if m:
-            d=load_doc(m.group(1))
-            return self.send_json(200,d) if d else self.send_json(404,{"error":"Document not found"})
-        m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})/export\.pdf",path)
-        if m:
-            try:
-                out=export_pdf(m.group(1)); payload=out.read_bytes()
-                self.send_bytes(200,payload,"application/pdf")
-                try: shutil.copy2(out,Path("/storage/emulated/0/Download")/out.name)
-                except Exception: pass
-            except Exception as e: self.send_json(400,{"error":str(e)})
-            return
-        if path=="/" or path=="/index.html": path="/index.html"
-        target=(STATIC/path.lstrip("/")).resolve()
-        if not str(target).startswith(str(STATIC.resolve())) or not target.is_file():
-            return self.send_json(404,{"error":"Not found"})
+            d=get_document(m.group(1))
+            if not d: return self.send_json(404,{"error":"Document not found"})
+            if m.group(2):
+                try:
+                    out=export_pdf(m.group(1)); payload=out.read_bytes()
+                    self.send_data(200,payload,"application/pdf")
+                    try: shutil.copy2(out,Path("/storage/emulated/0/Download")/out.name)
+                    except OSError: pass
+                except Exception as e: self.send_json(400,{"error":str(e)})
+                return
+            return self.send_json(200,d)
+        target=(STATIC/("index.html" if path in ("/","/index.html") else path.lstrip("/"))).resolve()
+        if not str(target).startswith(str(STATIC.resolve())+os.sep) or not target.is_file(): return self.send_json(404,{"error":"Not found"})
         ctype="text/html; charset=utf-8" if target.suffix==".html" else "text/plain; charset=utf-8"
-        self.send_bytes(200,target.read_bytes(),ctype)
+        self.send_data(200,target.read_bytes(),ctype)
     def do_POST(self):
         path=urlparse(self.path).path
         try: data=self.body()
-        except Exception: return self.send_json(400,{"error":"Invalid JSON"})
-        if path=="/api/docs":
-            d=create_document(str(data.get("title","Untitled document")))
-            return self.send_json(201,d)
-        m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})/export",path)
-        if m:
-            try:
-                d=load_doc(m.group(1))
-                if not d: return self.send_json(404,{"error":"Document not found"})
-                name=str(data.get("filename") or d["title"])[:140]
-                out=export_pdf(m.group(1),ROOT/"exports"/(re.sub(r'[^\w .-]','_',name)+".pdf"))
-                return self.send_json(200,{"url":"/api/docs/"+m.group(1)+"/export.pdf","filename":out.name})
-            except Exception as e: return self.send_json(400,{"error":str(e)})
-        m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})/(duplicate|rename)",path)
-        if m:
-            result=duplicate_document(m.group(1)) if m.group(2)=="duplicate" else rename_document(m.group(1),data.get("title","Untitled document"))
-            return self.send_json(200,result) if result else self.send_json(404,{"error":"Document not found"})
-        return self.send_json(404,{"error":"Not found"})
+        except Exception as e: return self.send_json(400,{"error":str(e)})
+        try:
+            if path=="/api/docs": return self.send_json(201,create_document(data.get("title","Untitled document")))
+            m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})/(duplicate|rename|export)",path)
+            if not m: return self.send_json(404,{"error":"Not found"})
+            ident,action=m.groups()
+            if action=="duplicate":
+                d=duplicate_document(ident); return self.send_json(200,d) if d else self.send_json(404,{"error":"Document not found"})
+            if action=="rename":
+                d=rename_document(ident,data.get("title")); return self.send_json(200,d) if d else self.send_json(404,{"error":"Document not found"})
+            d=get_document(ident)
+            if not d: return self.send_json(404,{"error":"Document not found"})
+            filename=re.sub(r"[^\\w .-]","_",str(data.get("filename") or d["title"]))[:120]
+            out=export_pdf(ident,EXPORTS/(filename+".pdf"))
+            return self.send_json(200,{"url":"/api/docs/"+ident+"/export.pdf","filename":out.name})
+        except Exception as e: return self.send_json(400,{"error":str(e)})
     def do_PUT(self):
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})",urlparse(self.path).path)
         if not m: return self.send_json(404,{"error":"Not found"})
-        try: data=self.body()
-        except Exception: return self.send_json(400,{"error":"Invalid JSON"})
-        data["id"]=m.group(1)
-        try: return self.send_json(200,save_doc(data))
+        try:
+            data=self.body(); data["id"]=m.group(1)
+            if not get_document(m.group(1)): return self.send_json(404,{"error":"Document not found"})
+            return self.send_json(200,_save(data))
         except Exception as e: return self.send_json(400,{"error":str(e)})
     def do_DELETE(self):
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})",urlparse(self.path).path)
         if not m: return self.send_json(404,{"error":"Not found"})
-        return self.send_json(200,{"deleted":delete_document(m.group(1))})
+        try: return self.send_json(200,{"deleted":delete_document(m.group(1))})
+        except Exception as e: return self.send_json(400,{"error":str(e)})
 
 if __name__=="__main__":
-    print("\nKAGE DOCS Offline is ready.")
+    print("\\nKAGE DOCS Offline — local server ready.")
     print("Open http://127.0.0.1:8080 in your browser.")
     ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
