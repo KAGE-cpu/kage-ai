@@ -114,8 +114,13 @@ class KageDocsTests(unittest.TestCase):
 
     def test_pdf_special_characters_and_base14_family_mapping(self):
         from pdf_engine import _font, _winansi
+        self.assertEqual(_font({}),"TR")
+        self.assertEqual(_font({"bold":True}),"TB")
+        self.assertEqual(_font({"italic":True}),"TI")
         self.assertEqual(_font({"bold":True,"italic":True}),"TBI")
         self.assertEqual(_font({"font":"Arial"}),"HR")
+        self.assertEqual(_font({"font":"Arial","italic":True}),"HI")
+        self.assertEqual(_font({"font":"Courier New"}),"CR")
         self.assertEqual(_font({"font":"Courier New","bold":True}),"CB")
         self.assertEqual(_winansi("café — “work”"),"café — “work”")
         self.assertEqual(_winansi("漢"),"?")
