@@ -44,7 +44,7 @@ def normalize_doc(data):
     body = re.sub(r'(?i)\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', "", body)
     body = re.sub(r'(?i)javascript\s*:', "", body)
     return {"id":str(data.get("id") or uuid.uuid4()),"title":title,"settings":settings,
-            "html":body,"blocks":blocks[:5000],"updated":int(time.time()),"created":int(data.get("created") or time.time())}
+            "html":body,"blocks":blocks[:5000],"updated":int(data.get("updated") or time.time()),"created":int(data.get("created") or time.time())}
 
 def load_doc(doc_id):
     p=doc_path(doc_id)
@@ -53,6 +53,7 @@ def load_doc(doc_id):
     except Exception: return None
 
 def save_doc(data):
+    data=dict(data); data["updated"]=int(time.time())
     doc=normalize_doc(data); doc_path(doc["id"]).write_text(json.dumps(doc,ensure_ascii=False,indent=2),encoding="utf-8")
     return doc
 
