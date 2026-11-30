@@ -110,7 +110,8 @@ class PDFWriter:
             xobjs=" ".join(f"/Im{k} {v} 0 R" for k,v in self.images.items())
             page=self.add(f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] /Resources << /Font << "+" ".join(f"/{k} {v} 0 R" for k,v in fonts.items())+f" >> /XObject << {xobjs} >> >> /Contents {content} 0 R >>")
             kids.append(page)
-        self.objects[pages_id-1]=f"<< /Type /Pages /Kids ["+" ".join(f"{x} 0 R" for x in kids)+f"] /Count {len(kids)} >>".encode()
+        pages_tree = f"<< /Type /Pages /Kids [" + " ".join(f"{x} 0 R" for x in kids) + f"] /Count {len(kids)} >>"
+        self.objects[pages_id-1] = pages_tree.encode("latin-1")
         out=bytearray(b"%PDF-1.4\n%KAGE-DOCS\n"); offsets=[0]
         for i,obj in enumerate(self.objects,1):
             offsets.append(len(out)); out.extend(f"{i} 0 obj\n".encode()); out.extend(obj); out.extend(b"\nendobj\n")
