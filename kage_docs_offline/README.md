@@ -16,16 +16,16 @@ No pip install is required. The server binds only to 127.0.0.1 and does not expo
 
 - Offline local HTTP server and JSON document storage
 - Create, open, rename, duplicate, delete and list documents
-- Autosave to the local device
+- Autosave to the local device, with a browser localStorage recovery copy when the server save fails
 - Contenteditable rich-text editor with common formatting, headings, lists, alignment, indentation, colors, highlighting, undo/redo and find/replace
 - Tables, image insertion (images are resized/compressed in the browser), page-break markers and horizontal rules
 - Long bond, Letter, A4 and Legal page presets; margin and line-spacing settings
-- Server-side PDF export using a small pure-Python PDF writer and PDF Base-14 fonts
+- Server-side PDF export using a small pure-Python PDF writer and Times-family PDF Base-14 fonts
 - Mobile-responsive toolbar and editor; keyboard shortcuts on desktop
 
 ## Important current limitations
 
-This is an offline word-processing prototype, not a full Google Docs replacement. PDF output currently uses standard Helvetica-family PDF fonts rather than a bundled Times New Roman font. Browser formatting is richer than the PDF renderer: complex tables and embedded images are not faithfully reproduced in PDF yet; image/table content may be represented as simplified text. Page count in the editor is an estimate, not a paginated print preview. Collaboration, comments, cloud sync, spell-check dictionaries, and DOCX import/export are not included. Use the browser's print dialog only as an additional option; the built-in PDF export is the supported export route.
+This is an offline word-processing prototype, not a full Google Docs replacement. PDF output currently uses standard Helvetica-family PDF fonts rather than a bundled Times New Roman font. Browser formatting is richer than the PDF renderer: embedded images are represented by a placeholder and tables are flattened into readable cell text rather than fully typeset; page-break markers are honored but complex pagination remains simplified. Page count in the editor is an estimate, not a paginated print preview. The editor supports adding/removing table rows and columns, and includes a Reset homework format control. Collaboration, comments, cloud sync, spell-check dictionaries, and DOCX import/export are not included. Use the browser's print dialog only as an additional option; the built-in PDF export is the supported export route.
 
 ## Data and backup
 
