@@ -52,9 +52,9 @@ function domRuns(root){
   if(n.nodeType===Node.TEXT_NODE){if(n.nodeValue)out.push({text:n.nodeValue,...fmt});return}
   if(n.nodeType!==Node.ELEMENT_NODE)return;
   const t=n.tagName.toLowerCase(),s=n.style||{},f={...fmt};
-  if(["B","STRONG"].includes(t))f.bold=true;if(["I","EM"].includes(t))f.italic=true;
-  if(t==="U")f.underline=true;if(t==="S"||t==="STRIKE"||t==="DEL")f.strike=true;
-  if(t==="SUP")f.sup=true;if(t==="SUB")f.sub=true;
+  if(["b","strong"].includes(t))f.bold=true;if(["i","em"].includes(t))f.italic=true;
+  if(t==="u")f.underline=true;if(t==="s"||t==="strike"||t==="del")f.strike=true;
+  if(t==="sup")f.sup=true;if(t==="sub")f.sub=true;
   if(s.color){const m=s.color.match(/#[0-9a-f]{6}/i);if(m)f.color=m[0]}
   if(s.backgroundColor){const m=s.backgroundColor.match(/#[0-9a-f]{6}/i);if(m)f.highlight=m[0]}
   if(s.fontFamily)f.font=s.fontFamily.replace(/["']/g,"");
@@ -68,9 +68,18 @@ function domRuns(root){
 function htmlToBlocks(root){
  const out=[];
  function addParagraph(el,type="paragraph",level=1){
-  const b={type,align:el.style.textAlign||"inherit",runs:domRuns(el),spacing:settings.paragraphSpacing||8};
-  if(type==="heading")b.level=level;
-  out.push(b);
+  const align=el.style.textAlign||"inherit";
+  const make=runs=>{const b={type,align,runs,spacing:settings.paragraphSpacing||8};if(type==="heading")b.level=level;out.push(b)};
+  if(Array.from(el.children).some(x=>x.tagName==="IMG")){
+   let runs=[];
+   Array.from(el.childNodes).forEach(node=>{
+    if(node.nodeType===Node.ELEMENT_NODE&&node.tagName==="IMG"){
+     if(runs.length)make(runs);runs=[];
+     out.push({type:"image",src:node.src||"",width:Math.round(node.getBoundingClientRect().width)||480,alt:node.alt||"Image",align:"inherit"});
+    }else{const wrap=document.createElement("div");wrap.appendChild(node.cloneNode(true));runs.push(...domRuns(wrap))}
+   });
+   if(runs.length)make(runs);
+  }else make(domRuns(el));
  }
  function visit(el){
   if(el.nodeType!==Node.ELEMENT_NODE)return;
