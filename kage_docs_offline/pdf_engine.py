@@ -123,7 +123,7 @@ def render_pdf(document,output):
                 commands.append(f"BT /TR {base:.2f} Tf {left+indent-12:.2f} {y:.2f} Td ({_esc(bullet)}) Tj ET")
             for idx,(word,run) in enumerate(line):
                 fs=float(run.get("size",base)); text_cmd(word,x,y,run,fs)
-                x+=widths[idx]+(gap if idx<spaces else 0)
+                x+=widths[idx]+(natural[idx]+gap if idx<spaces else 0)
             y-=leading
     def block_text(block):
         return block.get("runs",[])
