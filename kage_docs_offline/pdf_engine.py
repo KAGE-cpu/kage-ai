@@ -44,10 +44,15 @@ def _esc(text):
 def _color(value,default=(0,0,0)):
     if not isinstance(value,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",value): return default
     return tuple(int(value[i:i+2],16)/255 for i in (1,3,5))
-def _font(run):
-    return "T"+("B" if run.get("bold") else "")+("I" if run.get("italic") else "")
-def _run_width(text,run,size):
+def _font(run,default_font="Times New Roman"):
+    family=str(run.get("font",default_font)).lower()
+    prefix="H" if family=="arial" else ("C" if family=="courier new" else "T")
+    return prefix+("B" if run.get("bold") else "")+("I" if run.get("italic") else "")
+def _run_width(text,run,size,default_font="Times New Roman"):
+    family=str(run.get("font",default_font)).lower()
+    if family=="courier new": return len(_winansi(text))*600*size/1000
     bold=bool(run.get("bold")); italic=bool(run.get("italic"))
+    if family=="arial": return sum((278 if c==" " else 556 if c.isupper() else 500 if c.islower() else 278) for c in _winansi(text))*size/1000
     return sum(_glyph(c,bold,italic) for c in _winansi(text))*size/1000
 
 class PDFWriter:
@@ -85,12 +90,12 @@ def render_pdf(document,output):
         nonlocal y
         if y-height<bottom: page()
     def text_cmd(text,x,baseline,run,fs,wordspace=0):
-        font=_font(run); color=_color(run.get("color"))
+        font=_font(run,settings.get("font","Times New Roman")); color=_color(run.get("color"))
         cmd=f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} rg BT /{font} {fs:.2f} Tf {x:.2f} {baseline:.2f} Td"
         if wordspace: cmd+=f" {wordspace:.3f} Tw"
         cmd+=f" ({_esc(text)}) Tj ET"; commands.append(cmd)
         if run.get("underline") or run.get("strike"):
-            w=_run_width(text,run,fs); yy=baseline-(2 if run.get("underline") else fs*.3)
+            w=_run_width(text,run,fs,settings.get("font","Times New Roman")); yy=baseline-(2 if run.get("underline") else fs*.3)
             commands.append(f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} RG 0.6 w {x:.2f} {yy:.2f} m {x+w:.2f} {yy:.2f} l S")
     def draw_runs(runs,align=None,indent=0,bullet=None):
         nonlocal y
@@ -104,7 +109,7 @@ def render_pdf(document,output):
             ensure(leading); y-=leading; return
         lines=[]; line=[]; w=0; maxw=usable-indent
         for word,run in tokens:
-            fs=float(run.get("size",base)); ww=_run_width(word,run,fs)
+            fs=float(run.get("size",base)); ww=_run_width(word,run,fs,settings.get("font","Times New Roman"))
             space=_run_width(" ",run,fs) if line else 0
             if line and w+space+ww>maxw:
                 lines.append(line); line=[]; w=0; space=0
@@ -112,7 +117,7 @@ def render_pdf(document,output):
         if line: lines.append(line)
         for li,line in enumerate(lines):
             ensure(leading)
-            widths=[_run_width(word,run,float(run.get("size",base))) for word,run in line]
+            widths=[_run_width(word,run,float(run.get("size",base)),settings.get("font","Times New Roman")) for word,run in line]
             spaces=max(0,len(line)-1); total=sum(widths); extra=max(0,maxw-total) if align=="justify" and li<len(lines)-1 and spaces else 0
             gap=extra/spaces if spaces else 0
             linew=total+gap*spaces
@@ -181,7 +186,7 @@ def render_pdf(document,output):
     if commands or not pages: pages.append(commands)
     writer=PDFWriter()
     fonts={}
-    for key,name in (("TR","Times-Roman"),("TB","Times-Bold"),("TI","Times-Italic"),("TBI","Times-BoldItalic")):
+    for key,name in (("TR","Times-Roman"),("TB","Times-Bold"),("TI","Times-Italic"),("TBI","Times-BoldItalic"),("HR","Helvetica"),("HB","Helvetica-Bold"),("HI","Helvetica-Oblique"),("HBI","Helvetica-BoldOblique"),("CR","Courier"),("CB","Courier-Bold"),("CI","Courier-Oblique"),("CBI","Courier-BoldOblique")):
         fonts[key]=writer.add(f"<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>")
     # Add JPEG image XObjects and reference them by their assigned resource keys.
     for key,(iw,ih,raw) in images.items():
