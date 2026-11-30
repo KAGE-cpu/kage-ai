@@ -59,7 +59,7 @@ class PDFWriter:
     def __init__(self): self.objects=[]; self.images={}
     def add(self,data): self.objects.append(data if isinstance(data,bytes) else data.encode("latin-1","replace")); return len(self.objects)
     def build(self,pages,fonts,pw,ph):
-        catalog=self.add(b"<< /Type /Catalog /Pages 2 0 R >>"); pages_id=self.add(b"")
+        pages_id=self.add(b""); catalog=self.add(f"<< /Type /Catalog /Pages {pages_id} 0 R >>")
         kids=[]
         for commands in pages:
             stream=("q\n"+"\n".join(commands)+"\nQ").encode("latin-1","replace")
