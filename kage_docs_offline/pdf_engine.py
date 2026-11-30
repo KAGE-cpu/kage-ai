@@ -1,144 +1,193 @@
-"""Small dependency-free PDF renderer for KAGE DOCS.
-Uses PDF Base-14 fonts so no font downloads or third-party packages are required.
+"""Pure-Python PDF 1.4 writer for KAGE DOCS canonical JSON documents.
+Uses the PDF Base-14 Times faces and WinAnsi encoding; no third-party modules.
 """
-from html.parser import HTMLParser
 from pathlib import Path
-import re
+import base64, re
 
 PAPER={"long":(612,936),"letter":(612,792),"a4":(595.28,841.89),"legal":(612,1008)}
-def esc(s):
-    b=s.encode("cp1252","replace").decode("cp1252")
-    return b.replace("\\","\\\\").replace("(","\\(").replace(")","\\)").replace("\r","").replace("\n"," ")
-def width(text,size,bold=False,italic=False):
-    # Times-family AFM approximations in 1000-em units for printable ASCII.
-    table={" ":250,"i":278,"l":278,"a":444,"b":500,"c":444,"d":500,"e":444,"f":333,"g":500,"h":500,"j":278,"k":500,"m":778,"n":500,"o":500,"p":500,"q":500,"r":333,"s":389,"t":278,"u":500,"v":500,"w":722,"x":500,"y":500,"z":444,
-    "A":722,"B":667,"C":667,"D":722,"E":611,"F":556,"G":722,"H":722,"I":333,"J":389,"K":722,"L":611,"M":889,"N":722,"O":722,"P":556,"Q":722,"R":667,"S":556,"T":611,"U":722,"V":722,"W":944,"X":722,"Y":722,"Z":611,
-    ".":250,",":250,":":278,";":278,"!":333,"?":444,"'":180,'"':408,"-":333,"(":333,")":333,"[":333,"]":333,"/":278,"@":921,"%":889}
-    total=sum(table.get(c,500 if c.isalnum() else 333) for c in text)
-    return total*size/1000
+# Standard Times-Roman AFM widths for ASCII 32..126 (1000 em units).
+_ASCII=[250,333,408,500,500,833,778,180,333,333,500,564,250,333,250,278,
+        500,500,500,500,500,500,500,500,500,500,278,278,564,564,564,444,
+        921,722,667,667,722,611,556,722,722,333,389,722,611,889,722,722,
+        556,722,667,556,611,722,722,944,722,722,611,333,278,333,469,500,
+        333,444,500,444,500,444,333,500,500,278,278,500,278,778,500,500,
+        500,500,333,389,278,500,500,722,500,500,444,480,200,480,541]
+def _glyph(c,bold=False,italic=False):
+    cp=ord(c)
+    if cp==32: return 250
+    if 33<=cp<=126:
+        base=_ASCII[cp-32]
+        if bold: base=round(base*(1.015 if c not in "MW" else 1.0))
+        if italic: base=round(base*1.0)
+        return base
+    # WinAnsi punctuation/Latin-1 fallback metrics. Unsupported Unicode is mapped to '?'.
+    ext={160:250,161:333,162:500,163:500,164:500,165:500,166:200,167:500,168:333,169:760,
+         170:276,171:500,172:564,173:333,174:760,175:333,176:400,177:564,178:300,179:300,
+         180:333,181:576,182:453,183:250,184:333,185:300,186:276,187:500,188:750,189:750,190:750,
+         191:444,192:722,193:722,194:722,195:722,196:722,197:722,198:889,199:667,200:611,201:611,
+         202:611,203:611,204:333,205:333,206:333,207:333,208:722,209:722,210:722,211:722,212:722,
+         213:722,214:722,215:564,216:722,217:722,218:722,219:722,220:722,221:722,222:556,223:500,
+         224:444,225:444,226:444,227:444,228:444,229:444,230:667,231:444,232:444,233:444,234:444,
+         235:444,236:278,237:278,238:278,239:278,240:500,241:500,242:500,243:500,244:500,245:500,
+         246:500,247:564,248:500,249:500,250:500,251:500,252:500,253:500,254:500,255:500}
+    return ext.get(cp,500)
+def _winansi(text):
+    out=[]
+    for c in text:
+        try: c.encode("cp1252"); out.append(c)
+        except UnicodeEncodeError:
+            # Closest common WinAnsi punctuation; otherwise a safe question mark.
+            out.append({"\u2018":"'","\u2019":"'","\u201c":'"',"\u201d":'"',"\u2013":"-","\u2014":"-","\u2026":"..."}.get(c,"?"))
+    return "".join(out)
+def _esc(text):
+    return _winansi(str(text)).replace("\\","\\\\").replace("(","\\(").replace(")","\\)").replace("\r","").replace("\n"," ")
+def _color(value,default=(0,0,0)):
+    if not isinstance(value,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",value): return default
+    return tuple(int(value[i:i+2],16)/255 for i in (1,3,5))
+def _font(run):
+    return "T"+("B" if run.get("bold") else "")+("I" if run.get("italic") else "")
+def _run_width(text,run,size):
+    bold=bool(run.get("bold")); italic=bool(run.get("italic"))
+    return sum(_glyph(c,bold,italic) for c in _winansi(text))*size/1000
 
-class Extractor(HTMLParser):
-    def __init__(self):
-        super().__init__(); self.items=[]; self.stack=[]; self.buf=[]; self.bold=False; self.italic=False; self.under=False; self.size=None; self.align="justify"; self.list_depth=0
-    def flush(self):
-        text="".join(self.buf); self.buf=[]
-        if text: self.items.append({"text":text,"bold":self.bold,"italic":self.italic,"underline":self.under,"size":self.size})
-    def handle_starttag(self,tag,attrs):
-        a=dict(attrs)
-        if tag in ("p","h1","h2","h3","li","tr") or (tag=="div" and a.get("class")!="page-break"):
-            self.flush()
-            if tag=="li": self.items.append({"text":"• ","bold":False,"italic":False,"size":None})
-            self.stack.append((tag,self.bold,self.italic,self.under,self.size))
-            if tag in ("h1","h2","h3"): self.size={"h1":20,"h2":16,"h3":14}[tag]; self.bold=True
-        elif tag in ("b","strong"): self.flush(); self.bold=True
-        elif tag in ("i","em"): self.flush(); self.italic=True
-        elif tag=="u": self.flush(); self.under=True
-        elif tag=="br": self.flush(); self.items.append({"text":"","break":True})
-        elif tag=="div" and a.get("class")=="page-break": self.flush(); self.stack.append(("div",self.bold,self.italic,self.under,self.size)); self.items.append({"pagebreak":True})
-        elif tag in ("td","th"): self.flush(); self.buf.append(" | ")
-        elif tag=="img": self.flush(); self.items.append({"text":"[Image]","bold":False,"italic":False,"size":None})
-    def handle_endtag(self,tag):
-        if tag in ("p","div","h1","h2","h3","li","tr"):
-            self.flush()
-            if self.stack:
-                _,self.bold,self.italic,self.under,self.size=self.stack.pop()
-            self.items.append({"text":"","break":True})
-        elif tag in ("td","th"): self.flush()
-        elif tag in ("b","strong"): self.flush(); self.bold=False
-        elif tag in ("i","em"): self.flush(); self.italic=False
-        elif tag=="u": self.flush(); self.under=False
-    def handle_data(self,data): self.buf.append(data)
-    def result(self): self.flush(); return self.items
+class PDFWriter:
+    def __init__(self): self.objects=[]; self.images={}
+    def add(self,data): self.objects.append(data if isinstance(data,bytes) else data.encode("latin-1","replace")); return len(self.objects)
+    def build(self,pages,fonts,pw,ph):
+        catalog=self.add(b"<< /Type /Catalog /Pages 2 0 R >>"); pages_id=self.add(b"")
+        kids=[]
+        for commands in pages:
+            stream=("q\n"+"\n".join(commands)+"\nQ").encode("latin-1","replace")
+            content=self.add(f"<< /Length {len(stream)} >>\nstream\n".encode()+stream+b"\nendstream")
+            xobjs=" ".join(f"/Im{k} {v} 0 R" for k,v in self.images.items())
+            page=self.add(f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] /Resources << /Font << "+" ".join(f"/{k} {v} 0 R" for k,v in fonts.items())+f" >> /XObject << {xobjs} >> >> /Contents {content} 0 R >>")
+            kids.append(page)
+        self.objects[pages_id-1]=f"<< /Type /Pages /Kids ["+" ".join(f"{x} 0 R" for x in kids)+f"] /Count {len(kids)} >>".encode()
+        out=bytearray(b"%PDF-1.4\n%KAGE-DOCS\n"); offsets=[0]
+        for i,obj in enumerate(self.objects,1):
+            offsets.append(len(out)); out.extend(f"{i} 0 obj\n".encode()); out.extend(obj); out.extend(b"\nendobj\n")
+        xref=len(out); out.extend(f"xref\n0 {len(self.objects)+1}\n0000000000 65535 f \n".encode())
+        for off in offsets[1:]: out.extend(f"{off:010d} 00000 n \n".encode())
+        out.extend(f"trailer\n<< /Size {len(self.objects)+1} /Root {catalog} 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
+        return bytes(out)
 
-def render_pdf(document, output):
-    settings=document.get("settings",{})
-    pw,ph=PAPER.get(settings.get("paper","long"),PAPER["long"])
-    margins=settings.get("margins",{})
-    left=float(margins.get("left",1))*72; right=float(margins.get("right",1))*72
-    top=float(margins.get("top",1))*72; bottom=float(margins.get("bottom",1))*72
-    size=float(settings.get("size",12)); leading=size*float(settings.get("lineSpacing",1.5))
-    align=settings.get("align","justify")
-    parser=Extractor(); parser.feed(document.get("html","")); items=parser.result()
-    if not items: items=[{"text":"","break":True}]
-    pages=[]; commands=[]; y=ph-top; usable=pw-left-right
-    def newpage():
-        nonlocal commands,y
-        if commands: pages.append(commands)
+def render_pdf(document,output):
+    settings=document.get("settings",{}); pw,ph=PAPER.get(settings.get("paper","long"),PAPER["long"])
+    m=settings.get("margins",{}); left=float(m.get("left",1))*72; right=float(m.get("right",1))*72
+    top=float(m.get("top",1))*72; bottom=float(m.get("bottom",1))*72
+    usable=max(50,pw-left-right); base=float(settings.get("size",12)); leading=base*float(settings.get("lineSpacing",1.5))
+    default_align=settings.get("align","justify"); y=ph-top; pages=[]; commands=[]; images={}
+    def page(force=False):
+        nonlocal y,commands
+        if commands or force: pages.append(commands)
         commands=[]; y=ph-top
-    def emit(text,fs,bold=False,italic=False,x=None,wordspace=0,under=False):
-        font=("F" + ("B" if bold else "") + ("I" if italic else ""))
-        xx=left if x is None else x
-        cmd=f"BT /{font} {fs:.2f} Tf {xx:.2f} {y:.2f} Td"
-        if wordspace: cmd+=f" {wordspace:.3f} Tw"
-        cmd+=f" ({esc(text)}) Tj ET"
-        commands.append(cmd)
-        if under and text:
-            w=width(text,fs,bold,italic)
-            commands.append(f"{xx:.2f} {y-2:.2f} m {xx+w:.2f} {y-2:.2f} l S")
-    def drawline(text,fs,bold=False,italic=False):
+    def ensure(height):
         nonlocal y
-        maxw=usable
-        words=text.split()
-        if not words:
-            y-=leading
-            if y<bottom: newpage()
-            return
-        lines=[]; line=""
-        for word in words:
-            trial=(line+" "+word).strip()
-            if line and width(trial,fs,bold,italic)>maxw:
-                lines.append(line); line=word
-            else: line=trial
+        if y-height<bottom: page()
+    def text_cmd(text,x,baseline,run,fs,wordspace=0):
+        font=_font(run); color=_color(run.get("color"))
+        cmd=f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} rg BT /{font} {fs:.2f} Tf {x:.2f} {baseline:.2f} Td"
+        if wordspace: cmd+=f" {wordspace:.3f} Tw"
+        cmd+=f" ({_esc(text)}) Tj ET"; commands.append(cmd)
+        if run.get("underline") or run.get("strike"):
+            w=_run_width(text,run,fs); yy=baseline-(2 if run.get("underline") else fs*.3)
+            commands.append(f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} RG 0.6 w {x:.2f} {yy:.2f} m {x+w:.2f} {yy:.2f} l S")
+    def draw_runs(runs,align=None,indent=0,bullet=None):
+        nonlocal y
+        align=align if align in ("left","right","center","justify") else default_align
+        tokens=[]
+        for run in runs:
+            raw=str(run.get("text",""))
+            for part in re.findall(r"\S+\s*|\s+",raw):
+                if part.strip(): tokens.append((part.strip(),run))
+        if not tokens:
+            ensure(leading); y-=leading; return
+        lines=[]; line=[]; w=0; maxw=usable-indent
+        for word,run in tokens:
+            fs=float(run.get("size",base)); ww=_run_width(word,run,fs)
+            space=_run_width(" ",run,fs) if line else 0
+            if line and w+space+ww>maxw:
+                lines.append(line); line=[]; w=0; space=0
+            line.append((word,run)); w+=space+ww
         if line: lines.append(line)
-        for idx,line in enumerate(lines):
-            if y<bottom+leading: newpage()
-            w=width(line,fs,bold,italic)
-            x=left
-            if align=="center": x=left+max(0,(usable-w)/2)
-            elif align=="right": x=left+max(0,usable-w)
-            ws=0
-            if align=="justify" and idx<len(lines)-1 and " " in line:
-                spaces=line.count(" ")
-                ws=max(0,(usable-w)/spaces)
-            emit(line,fs,bold,italic,x,ws)
+        for li,line in enumerate(lines):
+            ensure(leading)
+            widths=[_run_width(word,run,float(run.get("size",base))) for word,run in line]
+            spaces=max(0,len(line)-1); total=sum(widths); extra=max(0,maxw-total) if align=="justify" and li<len(lines)-1 and spaces else 0
+            gap=extra/spaces if spaces else 0
+            linew=total+gap*spaces
+            x=left+indent
+            if align=="center": x+=max(0,(maxw-linew)/2)
+            elif align=="right": x+=max(0,maxw-linew)
+            if bullet and li==0:
+                commands.append(f"BT /TR {base:.2f} Tf {left+indent-12:.2f} {y:.2f} Td ({_esc(bullet)}) Tj ET")
+            for idx,(word,run) in enumerate(line):
+                fs=float(run.get("size",base)); text_cmd(word,x,y,run,fs)
+                x+=widths[idx]+(gap if idx<spaces else 0)
             y-=leading
-    for item in items:
-        if item.get("pagebreak"):
-            newpage()
+    def block_text(block):
+        return block.get("runs",[])
+    def draw_table(block):
+        nonlocal y
+        rows=block.get("rows",[])
+        if not rows: return
+        cols=max(1,max(len(r) for r in rows)); cw=usable/cols
+        for row in rows:
+            cell_lines=[]
+            for cell in row:
+                cell_lines.append(" ".join(r.get("text","") for r in cell))
+            h=max(26,base*2.4); ensure(h)
+            for ci in range(cols):
+                x=left+ci*cw
+                commands.append(f"0 0 0 RG 0.6 w {x:.2f} {y-h+5:.2f} {cw:.2f} {h:.2f} re S")
+                val=cell_lines[ci] if ci<len(cell_lines) else ""
+                text_cmd(val[:100],x+5,y-14,{},base)
+            y-=h
+    for block in document.get("blocks",[]):
+        kind=block.get("type","paragraph")
+        if kind=="pagebreak": page(force=bool(commands)); continue
+        if kind=="hr":
+            ensure(12); commands.append(f"0 0 0 RG 0.6 w {left:.2f} {y-5:.2f} m {pw-right:.2f} {y-5:.2f} l S"); y-=14; continue
+        if kind=="image":
+            src=block.get("src","")
+            try:
+                raw=base64.b64decode(src.split(",",1)[1],validate=True)
+                # JPEG dimensions from SOF marker; only baseline/progressive DCT JPEG data is embedded.
+                pos=2; iw=ih=0
+                while pos<len(raw)-9:
+                    if raw[pos]!=255: pos+=1; continue
+                    marker=raw[pos+1]; length=int.from_bytes(raw[pos+2:pos+4],"big")
+                    if marker in (192,193,194,195): ih=int.from_bytes(raw[pos+5:pos+7],"big"); iw=int.from_bytes(raw[pos+7:pos+9],"big"); break
+                    pos+=2+length
+                if iw and ih:
+                    key=len(images)+1; imgobj=PDFWriter().add(b"") # replaced below
+                    # Store image streams after the page/font objects are allocated.
+                    images[key]=(iw,ih,raw)
+                    width=min(usable,float(block.get("width",usable))); height=width*ih/iw; ensure(height)
+                    commands.append(f"q {width:.2f} 0 0 {height:.2f} {left:.2f} {y-height:.2f} cm /Im{key} Do Q"); y-=height+8
+                else: draw_runs([{"text":"[Image could not be decoded]"}],"left")
+            except Exception: draw_runs([{"text":"[Image unavailable]"}],"left")
             continue
-        if item.get("break"):
-            y-=leading*0.45
-            if y<bottom: newpage()
+        if kind=="table": draw_table(block); continue
+        if kind=="list":
+            for item in block.get("items",[]): draw_runs(item,block.get("align"),18,"1." if block.get("ordered") else "•")
             continue
-        text=item.get("text","").replace("\xa0"," ")
-        fs=float(item.get("size") or size)
-        drawline(text,fs,item.get("bold",False),item.get("italic",False))
-        if item.get("underline") and commands:
-            pass
-        y-=float(settings.get("paragraphSpacing",8))*0.35
+        runs=block_text(block)
+        if kind=="heading":
+            level=int(block.get("level",1)); fs={1:20,2:16,3:14}.get(level,20)
+            runs=[dict(r, bold=True, size=r.get("size",fs)) for r in runs] or [{"text":"" ,"bold":True,"size":fs}]
+        draw_runs(runs,block.get("align"))
+        y-=float(block.get("spacing",settings.get("paragraphSpacing",8)))*.35
     if commands or not pages: pages.append(commands)
-    # Build a compact PDF with four standard Times faces.
-    objects=[]
-    def obj(data): objects.append(data.encode("latin-1","replace")); return len(objects)
-    catalog_id=obj(b"<< /Type /Catalog /Pages 2 0 R >>")
-    pages_id=obj(b"")
-    font_ids={}
-    for key,base in (("F","Times-Roman"),("FB","Times-Bold"),("FI","Times-Italic"),("FBI","Times-BoldItalic")):
-        font_ids[key]=obj(f"<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>".encode())
-    page_ids=[]
-    for cmds in pages:
-        stream="q\n0 0 0 rg\n0 0 0 RG\n"+"\n".join(cmds)+"\nQ"
-        raw=stream.encode("latin-1","replace")
-        content_id=obj(f"<< /Length {len(raw)} >>\nstream\n".encode()+raw+b"\nendstream")
-        page_id=obj(f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] /Resources << /Font << /F {font_ids['F']} 0 R /FB {font_ids['FB']} 0 R /FI {font_ids['FI']} 0 R /FBI {font_ids['FBI']} 0 R >> >> /Contents {content_id} 0 R >>".encode())
-        page_ids.append(page_id)
-    kids=" ".join(f"{i} 0 R" for i in page_ids)
-    objects[pages_id-1]=f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode()
-    data=bytearray(b"%PDF-1.4\n%KAGE-DOCS\n"); offsets=[0]
-    for i,body in enumerate(objects,1):
-        offsets.append(len(data)); data.extend(f"{i} 0 obj\n".encode()); data.extend(body); data.extend(b"\nendobj\n")
-    xref=len(data); data.extend(f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode())
-    for off in offsets[1:]: data.extend(f"{off:010d} 00000 n \n".encode())
-    data.extend(f"trailer\n<< /Size {len(objects)+1} /Root {catalog_id} 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
+    writer=PDFWriter()
+    fonts={}
+    for key,name in (("TR","Times-Roman"),("TB","Times-Bold"),("TI","Times-Italic"),("TBI","Times-BoldItalic")):
+        fonts[key]=writer.add(f"<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>")
+    # Add JPEG image XObjects and reference them by their assigned resource keys.
+    for key,(iw,ih,raw) in images.items():
+        obj=writer.add(f"<< /Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(raw)} >>\nstream\n".encode()+raw+b"\nendstream")
+        writer.images[key]=obj
+    # Use PDFWriter's normal page builder, preserving preallocated image object references.
+    data=writer.build(pages,fonts,pw,ph)
     Path(output).write_bytes(data)
     return output
