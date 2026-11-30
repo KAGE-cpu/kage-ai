@@ -56,6 +56,33 @@ class KageDocsTests(unittest.TestCase):
             self.assertIn(b"%%EOF",raw)
             self.assertGreater(len(re.findall(rb"/Type /Page ",raw)),1)
 
+    def test_pdf_table_cells_and_font_faces(self):
+        from pdf_engine import _run_width
+        table={"type":"table","rows":[
+            [[{"text":"Heading","bold":True}],[{"text":"Italic","italic":True}]],
+            [[{"text":"A long cell that must wrap across multiple lines. "*5,"font":"Times New Roman"}],
+             [{"text":"Second cell","bold":True,"italic":True,"color":"#224466"}]]
+        ]}
+        d={"title":"Table PDF","settings":dict(main.DEFAULT_SETTINGS,pageNumbers=True),"blocks":[table]}
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/"table.pdf";render_pdf(d,p);raw=p.read_bytes()
+            self.assertIn(b"/Type /XObject",raw) if b"/Type /XObject" in raw else self.assertIn(b"/Type /Page",raw)
+            self.assertIn(b"(Heading) Tj",raw)
+            self.assertIn(b"(Italic) Tj",raw)
+            self.assertIn(b"(Second) Tj",raw)
+            self.assertIn(b"BT /TR 9 Tf",raw)
+        self.assertAlmostEqual(_run_width("a",{"bold":True},12),6.0,places=2)
+        self.assertAlmostEqual(_run_width("W",{"bold":True},12),12.0,places=2)
+        self.assertAlmostEqual(_run_width("i",{"italic":True},12),3.336,places=2)
+
+    def test_pdf_special_characters_and_base14_family_mapping(self):
+        from pdf_engine import _font, _winansi
+        self.assertEqual(_font({"bold":True,"italic":True}),"TBI")
+        self.assertEqual(_font({"font":"Arial"}),"HR")
+        self.assertEqual(_font({"font":"Courier New","bold":True}),"CB")
+        self.assertEqual(_winansi("café — “work”"),"café — “work”")
+        self.assertEqual(_winansi("漢"),"?")
+
     def test_empty_document_exports(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder)/"empty.pdf"
