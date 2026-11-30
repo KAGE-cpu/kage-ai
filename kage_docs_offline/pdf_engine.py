@@ -221,22 +221,6 @@ def render_pdf(document,output):
             y-=row_h
     def block_text(block):
         return block.get("runs",[])
-    def draw_table(block):
-        nonlocal y
-        rows=block.get("rows",[])
-        if not rows: return
-        cols=max(1,max(len(r) for r in rows)); cw=usable/cols
-        for row in rows:
-            cell_lines=[]
-            for cell in row:
-                cell_lines.append(" ".join(r.get("text","") for r in cell))
-            h=max(26,base*2.4); ensure(h)
-            for ci in range(cols):
-                x=left+ci*cw
-                commands.append(f"0 0 0 RG 0.6 w {x:.2f} {y-h+5:.2f} {cw:.2f} {h:.2f} re S")
-                val=cell_lines[ci] if ci<len(cell_lines) else ""
-                text_cmd(val[:100],x+5,y-14,{},base)
-            y-=h
     for block in document.get("blocks",[]):
         kind=block.get("type","paragraph")
         if kind=="pagebreak": page(force=bool(commands)); continue
