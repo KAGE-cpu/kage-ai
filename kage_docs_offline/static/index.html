@@ -159,7 +159,7 @@ $("foreColor").onfocus=saveSelection;$("foreColor").oninput=e=>exec("foreColor",
 $("hiliteColor").onfocus=saveSelection;$("hiliteColor").oninput=e=>exec("hiliteColor",e.target.value);
 $("blockStyle").onchange=e=>exec("formatBlock",e.target.value);
 function scheduleSave(){dirty=true;setSaved("Unsaved changes…");clearTimeout(saveTimer);saveTimer=setTimeout(saveDoc,850)}
-async function saveDoc(){if(!current)return;const data={id:current.id,title:$("docname").value,settings,blocks:htmlToBlocks($("editor"))};try{localStorage.setItem("kage-doc-backup-"+current.id,JSON.stringify(data))}catch(e){}try{await api("/api/docs/"+current.id,{method:"PUT",body:JSON.stringify(data)});dirty=false;setSaved("Saved on device");refreshDocs()}catch(e){setSaved("Server save failed · backup kept")}}
+async function saveDoc(){if(!current)return false;const data={id:current.id,title:$("docname").value,settings,blocks:htmlToBlocks($("editor"))};try{localStorage.setItem("kage-doc-backup-"+current.id,JSON.stringify(data))}catch(e){}try{await api("/api/docs/"+current.id,{method:"PUT",body:JSON.stringify(data)});dirty=false;setSaved("Saved on device");refreshDocs();return true}catch(e){setSaved("Server save failed · backup kept");return false}}
 async function refreshDocs(){try{const d=await api("/api/docs");$("doclist").innerHTML="";d.documents.forEach(x=>{const b=document.createElement("button");b.className="docitem"+(current&&current.id===x.id?" active":"");b.textContent=x.title;b.title=x.title;b.onclick=()=>openDoc(x.id);$("doclist").append(b)})}catch(e){setSaved("Storage error")}}
 async function openDoc(id){if(dirty)await saveDoc();let d;try{d=await api("/api/docs/"+id)}catch(e){const backup=localStorage.getItem("kage-doc-backup-"+id);if(!backup)throw e;d=JSON.parse(backup);setSaved("Recovered local backup")}current=d;settings=d.settings||JSON.parse(JSON.stringify(defaults));$("docname").value=d.title;$("editor").innerHTML=blocksToHtml(d.blocks||[])||"<p><br></p>";applySettings();setSaved("Saved on device");dirty=false;refreshDocs();updateStats()}
 async function newDoc(){if(dirty)await saveDoc();const d=await api("/api/docs",{method:"POST",body:JSON.stringify({title:"Untitled document"})});await openDoc(d.id)}
@@ -188,21 +188,29 @@ $("setupBtn").onclick=()=>showModal("Page setup",'<div class="field">Paper<selec
 setTimeout(()=>{if($("mPaper"))$("mPaper").value=settings.paper},0);
 function applySettings(){const paper=$("editor");const dims={long:[816,1248],letter:[816,1056],a4:[794,1123],legal:[816,1344]}[settings.paper]||[816,1248];paper.style.width="min("+dims[0]+"px, 100%)";paper.style.minHeight=dims[1]+"px";paper.style.fontFamily=settings.font||defaults.font;paper.style.fontSize=(settings.size||12)+"pt";paper.style.lineHeight=settings.lineSpacing||1.5;paper.style.textAlign=settings.align||"justify";paper.style.padding=(settings.margins.top*96)+"px "+(settings.margins.right*96)+"px "+(settings.margins.bottom*96)+"px "+(settings.margins.left*96)+"px";$("fontName").value=settings.font||"Times New Roman";$("fontSize").value=String(settings.size||12);$("blockStyle").value="p"}
 async function exportPdf(preview=false){
- if(!current)return;if(dirty)await saveDoc();
+ if(!current)return;
+ if(dirty && !(await saveDoc())){alert("Your latest edits could not be saved to the local document database. PDF export was stopped to avoid exporting an older copy.");return}
  let remembered={};try{remembered=JSON.parse(localStorage.getItem("kage-doc-export-name")||"{}")}catch(e){}
  const surname=prompt("Surname (PDF filename)",remembered.surname||"");if(surname===null)return;
  const first=prompt("First name",remembered.first||"");if(first===null)return;
  const chapter=prompt("Activity / chapter title",remembered.chapter||"Chapter 4 Activities");if(chapter===null)return;
  try{localStorage.setItem("kage-doc-export-name",JSON.stringify({surname,first,chapter}))}catch(e){}
- const filename=[surname.trim(),first.trim(),chapter.trim()].filter(Boolean).join("_");
+ const filename=[surname.trim(),first.trim(),chapter.trim()].filter(Boolean).join("_")||"homework";
  try{
   const response=await fetch("/api/docs/"+current.id+"/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename})});
-  if(!response.ok)throw Error("PDF generation failed ("+response.status+")");
-  const blob=await response.blob(),url=URL.createObjectURL(blob);
-  if(preview){const tab=window.open(url,"_blank");if(!tab)alert("Allow pop-ups to preview the PDF.");}
-  else{const a=document.createElement("a");a.href=url;a.download=filename+".pdf";document.body.appendChild(a);a.click();a.remove();}
+  if(!response.ok){
+   let detail="HTTP "+response.status;
+   try{const problem=await response.json();detail=(problem.error||detail)+(problem.type?" ("+problem.type+")":"")}catch(e){}
+   throw Error(detail);
+  }
+  const savedTo=response.headers.get("X-KAGE-Saved-To")||"the app's local exports folder";
+  const blob=await response.blob();
+  if(!blob.size || blob.type!=="application/pdf")throw Error("The server returned an empty or invalid PDF response.");
+  const url=URL.createObjectURL(blob);
+  if(preview){const tab=window.open(url,"_blank");if(!tab)alert("PDF was saved to "+savedTo+". Allow pop-ups to preview it.");}
+  else{const a=document.createElement("a");a.href=url;a.download=filename+".pdf";document.body.appendChild(a);a.click();a.remove();alert("PDF saved on your device. Server copy: "+savedTo+"\nIf your browser asks, confirm the download.");}
   setTimeout(()=>URL.revokeObjectURL(url),60000);
- }catch(e){alert("PDF export failed: "+e.message)}
+ }catch(e){alert("PDF export failed: "+e.message+"\nCheck the Pydroid console for the full error details.")}
 }
 $("pdfBtn").onclick=()=>exportPdf(false);$("previewBtn").onclick=()=>exportPdf(true);
 $("fileMenu").onclick=()=>{const a=prompt("File menu: type New, Rename, Duplicate, Export, or Preview");if(!a)return;({new:()=>newDoc(),rename:()=>$("docname").focus(),duplicate:()=>$("duplicateBtn").click(),export:()=>$("pdfBtn").click(),preview:()=>$("previewBtn").click()})[a.toLowerCase()]?.()};
