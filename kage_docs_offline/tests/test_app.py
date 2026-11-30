@@ -112,6 +112,17 @@ class KageDocsTests(unittest.TestCase):
         self.assertEqual(_esc("café €"),r"caf\351 \200")
         self.assertEqual(_esc("(a)\\b"),r"\(a\)\\b")
 
+    def test_pdf_device_copy_is_verified(self):
+        from main import save_pdf_to_device
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            source=root/"source.pdf"
+            source.write_bytes(b"%PDF-1.4\nmock-pdf\n%%EOF")
+            destination=save_pdf_to_device(source,[root/"device-downloads"])
+            self.assertTrue(destination.exists())
+            self.assertEqual(destination.read_bytes(),source.read_bytes())
+            self.assertEqual(destination.parent.name,"device-downloads")
+
     def test_empty_document_exports(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder)/"empty.pdf"
