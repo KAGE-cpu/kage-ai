@@ -29,7 +29,7 @@ def normalize_settings(value):
     for key in ("paper","font","size","lineSpacing","align","paragraphSpacing","pageNumbers"):
         if key in value: out[key] = value[key]
     out["paper"] = out["paper"] if out["paper"] in PAPER_SIZES else "long"
-    out["font"] = str(out["font"])[:80]
+    out["font"] = str(out["font"]) if str(out["font"]) in ("Times New Roman","Arial","Courier New","Georgia") else "Times New Roman"
     out["size"] = max(6, min(72, float(out["size"])))
     out["lineSpacing"] = max(1, min(2, float(out["lineSpacing"])))
     out["paragraphSpacing"] = max(0, min(72, float(out["paragraphSpacing"])))
@@ -48,6 +48,7 @@ def normalize_run(run):
     for key in ("color","highlight","font"):
         if run.get(key) is not None:
             val = str(run[key])[:80]
+            if key=="font" and val not in ("Times New Roman","Arial","Courier New","Georgia"): continue
             if key in ("color","highlight") and not re.fullmatch(r"#[0-9a-fA-F]{6}",val): continue
             out[key] = val
     if run.get("size") is not None:
