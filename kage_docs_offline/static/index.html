@@ -53,6 +53,9 @@ function domRuns(root){
   if(n.nodeType!==Node.ELEMENT_NODE)return;
   const t=n.tagName.toLowerCase(),s=n.style||{},f={...fmt};
   if(["b","strong"].includes(t))f.bold=true;if(["i","em"].includes(t))f.italic=true;
+  // Inline CSS can override inherited semantic formatting (important for plain-text paste).
+  if(s.fontWeight){const weight=String(s.fontWeight).toLowerCase();f.bold=weight==="bold"||parseInt(weight,10)>=600}
+  if(s.fontStyle)f.italic=String(s.fontStyle).toLowerCase()==="italic";
   if(t==="u")f.underline=true;if(t==="s"||t==="strike"||t==="del")f.strike=true;
   if(t==="sup")f.sup=true;if(t==="sub")f.sub=true;
   if(s.color){const m=s.color.match(/#[0-9a-f]{6}/i);if(m)f.color=m[0]}
@@ -138,6 +141,32 @@ function restoreSelection(){
 $("editor").addEventListener("keyup",saveSelection);
 $("editor").addEventListener("mouseup",saveSelection);
 document.addEventListener("selectionchange",saveSelection);
+
+// Paste plain text as separate paragraphs with normal weight. This prevents a
+// bold caret/selection from accidentally making an entire pasted assignment bold.
+$("editor").addEventListener("paste",e=>{
+ const text=e.clipboardData&&e.clipboardData.getData("text/plain");
+ if(text===null||text===undefined)return;
+ e.preventDefault();
+ restoreSelection();
+ const sel=window.getSelection();
+ if(!sel||!sel.rangeCount)return;
+ const range=sel.getRangeAt(0);range.deleteContents();
+ const fragment=document.createDocumentFragment(),created=[];
+ String(text).replace(/\\r/g,"").split("\\n").forEach(line=>{
+  const p=document.createElement("p");
+  p.style.fontWeight="normal";
+  p.style.fontStyle="normal";
+  const span=document.createElement("span");
+  span.style.fontWeight="normal";span.style.fontStyle="normal";
+  span.textContent=line||"\\u00a0";p.appendChild(span);
+  fragment.appendChild(p);created.push(p);
+ });
+ const last=created[created.length-1];
+ range.insertNode(fragment);
+ if(last){range.setStartAfter(last);range.collapse(true);sel.removeAllRanges();sel.addRange(range)}
+ scheduleSave();updateStats();
+});
 $("editor").addEventListener("blur",saveSelection);
 $("editor").addEventListener("keydown",saveSelection);
 $("editor").addEventListener("pointerup",saveSelection);
