@@ -110,7 +110,7 @@ def render_pdf(document,output):
         lines=[]; line=[]; w=0; maxw=usable-indent
         for word,run in tokens:
             fs=float(run.get("size",base)); ww=_run_width(word,run,fs,settings.get("font","Times New Roman"))
-            space=_run_width(" ",run,fs) if line else 0
+            space=_run_width(" ",run,fs,settings.get("font","Times New Roman")) if line else 0
             if line and w+space+ww>maxw:
                 lines.append(line); line=[]; w=0; space=0
             line.append((word,run)); w+=space+ww
