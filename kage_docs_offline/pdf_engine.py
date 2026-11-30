@@ -91,11 +91,17 @@ def render_pdf(document,output):
         if y-height<bottom: page()
     def text_cmd(text,x,baseline,run,fs,wordspace=0):
         font=_font(run,settings.get("font","Times New Roman")); color=_color(run.get("color"))
-        cmd=f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} rg BT /{font} {fs:.2f} Tf {x:.2f} {baseline:.2f} Td"
+        w=_run_width(text,run,fs,settings.get("font","Times New Roman"))
+        if run.get("highlight"):
+            hc=_color(run.get("highlight"),(1,1,0))
+            commands.append(f"{hc[0]:.3f} {hc[1]:.3f} {hc[2]:.3f} rg {x:.2f} {baseline-3:.2f} {w:.2f} {fs+4:.2f} re f")
+        actual_fs=fs*.7 if run.get("sup") or run.get("sub") else fs
+        actual_y=baseline+(fs*.3 if run.get("sup") else (-fs*.2 if run.get("sub") else 0))
+        cmd=f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} rg BT /{font} {actual_fs:.2f} Tf {x:.2f} {actual_y:.2f} Td"
         if wordspace: cmd+=f" {wordspace:.3f} Tw"
         cmd+=f" ({_esc(text)}) Tj ET"; commands.append(cmd)
         if run.get("underline") or run.get("strike"):
-            w=_run_width(text,run,fs,settings.get("font","Times New Roman")); yy=baseline-(2 if run.get("underline") else fs*.3)
+            yy=baseline-(2 if run.get("underline") else fs*.3)
             commands.append(f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} RG 0.6 w {x:.2f} {yy:.2f} m {x+w:.2f} {yy:.2f} l S")
     def draw_runs(runs,align=None,indent=0,bullet=None):
         nonlocal y
