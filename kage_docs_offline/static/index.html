@@ -44,6 +44,73 @@ main{min-width:0}.toolbar{background:#fff;border-bottom:1px solid var(--line);pa
 const $=id=>document.getElementById(id);let current=null,saveTimer=null,zoom=1,dirty=false,modalAction=null;
 const defaults={paper:"long",margins:{top:1,right:1,bottom:1,left:1},font:"Times New Roman",size:12,lineSpacing:1.5,align:"justify",paragraphSpacing:8,pageNumbers:false};
 let settings=JSON.parse(JSON.stringify(defaults));
+// The editor DOM is only a view. Disk/API documents use typed JSON blocks and formatted runs.
+function domRuns(root){
+ const out=[];
+ function walk(n,fmt={}){
+  if(n.nodeType===Node.TEXT_NODE){if(n.nodeValue)out.push({text:n.nodeValue,...fmt});return}
+  if(n.nodeType!==Node.ELEMENT_NODE)return;
+  const t=n.tagName.toLowerCase(),s=n.style||{},f={...fmt};
+  if(["B","STRONG"].includes(t))f.bold=true;if(["I","EM"].includes(t))f.italic=true;
+  if(t==="U")f.underline=true;if(t==="S"||t==="STRIKE"||t==="DEL")f.strike=true;
+  if(t==="SUP")f.sup=true;if(t==="SUB")f.sub=true;
+  if(s.color){const m=s.color.match(/#[0-9a-f]{6}/i);if(m)f.color=m[0]}
+  if(s.backgroundColor){const m=s.backgroundColor.match(/#[0-9a-f]{6}/i);if(m)f.highlight=m[0]}
+  if(s.fontFamily)f.font=s.fontFamily.replace(/["']/g,"");
+  if(s.fontSize){const n=parseFloat(s.fontSize);if(n>0)f.size=n}
+  if(t==="BR"){out.push({text:"\n",...f});return}
+  Array.from(n.childNodes).forEach(x=>walk(x,f));
+ }
+ Array.from(root.childNodes).forEach(n=>walk(n));
+ return out;
+}
+function htmlToBlocks(root){
+ const out=[];
+ function addParagraph(el,type="paragraph",level=1){
+  const b={type,align:el.style.textAlign||"inherit",runs:domRuns(el),spacing:settings.paragraphSpacing||8};
+  if(type==="heading")b.level=level;
+  out.push(b);
+ }
+ function visit(el){
+  if(el.nodeType!==Node.ELEMENT_NODE)return;
+  const t=el.tagName.toLowerCase();
+  if(el.classList.contains("page-break")){out.push({type:"pagebreak",align:"inherit"});return}
+  if(t==="table"){out.push({type:"table",align:"inherit",rows:Array.from(el.rows).map(r=>Array.from(r.cells).map(cell=>domRuns(cell)))});return}
+  if(t==="img"){out.push({type:"image",src:el.src||"",width:Math.round(el.getBoundingClientRect().width)||480,alt:el.alt||"Image",align:"inherit"});return}
+  if(t==="hr"){out.push({type:"hr",align:"inherit"});return}
+  if(t==="ul"||t==="ol"){out.push({type:"list",ordered:t==="ol",align:"inherit",items:Array.from(el.children).filter(x=>x.tagName==="LI").map(x=>domRuns(x))});return}
+  if(["p","div","h1","h2","h3"].includes(t)){
+   if(t==="div"&&el.children.length&&Array.from(el.children).every(x=>["P","DIV","H1","H2","H3","UL","OL","TABLE"].includes(x.tagName))){Array.from(el.children).forEach(visit);return}
+   addParagraph(el,t.startsWith("h")?"heading":"paragraph",t==="h1"?1:t==="h2"?2:3);return;
+  }
+  Array.from(el.children).forEach(visit);
+ }
+ Array.from(root.children).forEach(visit);
+ if(!out.length)out.push({type:"paragraph",align:"inherit",runs:[]});
+ return out;
+}
+function blocksToHtml(blocks){
+ return (blocks||[]).map(b=>{
+  const runs=(b.runs||[]).map(r=>{
+   let s=escapeHtml(r.text||"").replace(/\n/g,"<br>");
+   if(r.bold)s="<b>"+s+"</b>";if(r.italic)s="<i>"+s+"</i>";if(r.underline)s="<u>"+s+"</u>";if(r.strike)s="<s>"+s+"</s>";
+   if(r.sup)s="<sup>"+s+"</sup>";if(r.sub)s="<sub>"+s+"</sub>";
+   const styles=[];if(r.color)styles.push("color:"+r.color);if(r.highlight)styles.push("background-color:"+r.highlight);
+   if(r.font)styles.push("font-family:"+r.font);if(r.size)styles.push("font-size:"+r.size+"pt");
+   return styles.length?'<span style="'+styles.join(";")+'">'+s+"</span>":s;
+  }).join("");
+  const align=b.align&&b.align!=="inherit"?' style="text-align:'+b.align+'"':"";
+  if(b.type==="heading")return "<h"+(b.level||1)+align+">"+runs+"</h"+(b.level||1)+">";
+  if(b.type==="paragraph")return "<p"+align+">"+(runs||"<br>")+"</p>";
+  if(b.type==="list")return (b.ordered?"<ol>":"<ul>")+(b.items||[]).map(i=>"<li>"+i.map(r=>escapeHtml(r.text||"")).join("")+"</li>").join("")+(b.ordered?"</ol>":"</ul>");
+  if(b.type==="table")return "<table><tbody>"+(b.rows||[]).map(row=>"<tr>"+row.map(cell=>"<td>"+cell.map(r=>escapeHtml(r.text||"")).join("")+"</td>").join("")+"</tr>").join("")+"</tbody></table>";
+  if(b.type==="image")return '<p><img alt="'+escapeHtml(b.alt||"Image")+'" src="'+b.src+'" style="max-width:100%;width:'+Math.min(1200,b.width||480)+'px"></p>';
+  if(b.type==="pagebreak")return '<div class="page-break" contenteditable="false"></div>';
+  if(b.type==="hr")return "<hr>";
+  return "";
+ }).join("");
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function api(url,opts={}){const r=await fetch(url,{headers:{"Content-Type":"application/json"},...opts});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
 function setSaved(t){$("saveState").textContent=t}
 function exec(cmd,val=null){$("editor").focus();document.execCommand(cmd,false,val);scheduleSave();updateStats()}
@@ -54,9 +121,9 @@ $("foreColor").oninput=e=>exec("foreColor",e.target.value);
 $("hiliteColor").oninput=e=>exec("hiliteColor",e.target.value);
 $("blockStyle").onchange=e=>exec("formatBlock",e.target.value);
 function scheduleSave(){dirty=true;setSaved("Unsaved changes…");clearTimeout(saveTimer);saveTimer=setTimeout(saveDoc,850)}
-async function saveDoc(){if(!current)return;const data={id:current.id,title:$("docname").value,settings,html:$("editor").innerHTML};try{localStorage.setItem("kage-doc-backup-"+current.id,JSON.stringify(data))}catch(e){}try{await api("/api/docs/"+current.id,{method:"PUT",body:JSON.stringify(data)});try{localStorage.removeItem("kage-doc-backup-"+current.id)}catch(e){}dirty=false;setSaved("Saved on device");refreshDocs()}catch(e){setSaved("Server save failed · backup kept")}}
+async function saveDoc(){if(!current)return;const data={id:current.id,title:$("docname").value,settings,blocks:htmlToBlocks($("editor"))};try{localStorage.setItem("kage-doc-backup-"+current.id,JSON.stringify(data))}catch(e){}try{await api("/api/docs/"+current.id,{method:"PUT",body:JSON.stringify(data)});try{localStorage.removeItem("kage-doc-backup-"+current.id)}catch(e){}dirty=false;setSaved("Saved on device");refreshDocs()}catch(e){setSaved("Server save failed · backup kept")}}
 async function refreshDocs(){try{const d=await api("/api/docs");$("doclist").innerHTML="";d.documents.forEach(x=>{const b=document.createElement("button");b.className="docitem"+(current&&current.id===x.id?" active":"");b.textContent=x.title;b.title=x.title;b.onclick=()=>openDoc(x.id);$("doclist").append(b)})}catch(e){setSaved("Storage error")}}
-async function openDoc(id){if(dirty)await saveDoc();let d;try{d=await api("/api/docs/"+id)}catch(e){const backup=localStorage.getItem("kage-doc-backup-"+id);if(!backup)throw e;d=JSON.parse(backup);setSaved("Recovered local backup")}current=d;settings=d.settings||JSON.parse(JSON.stringify(defaults));$("docname").value=d.title;$("editor").innerHTML=d.html||"<p><br></p>";applySettings();setSaved("Saved on device");dirty=false;refreshDocs();updateStats()}
+async function openDoc(id){if(dirty)await saveDoc();let d;try{d=await api("/api/docs/"+id)}catch(e){const backup=localStorage.getItem("kage-doc-backup-"+id);if(!backup)throw e;d=JSON.parse(backup);setSaved("Recovered local backup")}current=d;settings=d.settings||JSON.parse(JSON.stringify(defaults));$("docname").value=d.title;$("editor").innerHTML=blocksToHtml(d.blocks||[])||"<p><br></p>";applySettings();setSaved("Saved on device");dirty=false;refreshDocs();updateStats()}
 async function newDoc(){if(dirty)await saveDoc();const d=await api("/api/docs",{method:"POST",body:JSON.stringify({title:"Untitled document"})});await openDoc(d.id)}
 $("newBtn").onclick=newDoc;$("refreshBtn").onclick=refreshDocs;$("duplicateBtn").onclick=async()=>{if(!current)return;try{const d=await api("/api/docs/"+current.id+"/duplicate",{method:"POST",body:"{}"});await openDoc(d.id)}catch(e){alert(e.message)}};$("deleteBtn").onclick=async()=>{if(!current||!confirm("Delete this document permanently?"))return;try{await api("/api/docs/"+current.id,{method:"DELETE"});try{localStorage.removeItem("kage-doc-backup-"+current.id)}catch(e){}current=null;const d=await api("/api/docs");if(d.documents.length)await openDoc(d.documents[0].id);else await newDoc();await refreshDocs()}catch(e){alert(e.message)}};
 $("docname").oninput=()=>{if(current){scheduleSave();refreshDocs()}};
