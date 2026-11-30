@@ -71,6 +71,14 @@ class KageDocsTests(unittest.TestCase):
             self.assertIn(b"/MediaBox [0 0 612.00 936.00]",raw)
             self.assertIn(b"%%EOF",raw)
             self.assertGreater(len(re.findall(rb"/Type /Page ",raw)),1)
+            marker=raw.rfind(b"startxref")
+            xref_offset=int(raw[marker+9:].strip().splitlines()[0])
+            self.assertEqual(raw[xref_offset:xref_offset+4],b"xref")
+            xref_lines=raw[xref_offset:].splitlines()
+            object_count=int(xref_lines[1].split()[1])
+            for object_number,entry in enumerate(xref_lines[3:3+object_count-1],1):
+                object_offset=int(entry[:10])
+                self.assertTrue(raw[object_offset:].startswith(f"{object_number} 0 obj".encode()))
 
     def test_pdf_table_cells_and_font_faces(self):
         from pdf_engine import _run_width
