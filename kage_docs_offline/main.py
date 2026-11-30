@@ -264,7 +264,10 @@ class Handler(BaseHTTPRequestHandler):
             if not d: return self.send_json(404,{"error":"Document not found"})
             filename=re.sub(r"[^\\w .-]","_",str(data.get("filename") or d["title"]))[:120]
             out=export_pdf(ident,EXPORTS/(filename+".pdf"))
-            return self.send_json(200,{"url":"/exports/"+out.name,"filename":out.name})
+            payload=out.read_bytes()
+            try: shutil.copy2(out,Path("/storage/emulated/0/Download")/out.name)
+            except OSError: pass
+            return self.send_data(200,payload,"application/pdf")
         except Exception as e: return self.send_json(400,{"error":str(e)})
     def do_PUT(self):
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})",urlparse(self.path).path)
