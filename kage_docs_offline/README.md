@@ -10,9 +10,10 @@ Offline-first local word processor for Pydroid 3 and desktop browsers. Python us
 4. Tap Run. No pip installation is required.
 5. Keep Pydroid running and open http://127.0.0.1:8080 in Chrome on the same phone.
 6. In Chrome's three-dot menu, choose Add to Home screen.
-7. Documents are saved in docs/. PDFs are saved in exports/ and the server attempts to copy them to Android's Download folder.
+7. Documents are saved in docs/. PDF exports are generated and validated before delivery. The server first saves a verified copy to `/storage/emulated/0/Download/KAGE DOCS/`; if that is not writable, it tries `/storage/emulated/0/Documents/Pydroid3/KAGE DOCS/Exports/`, then the project's `exports/` folder.
+8. The export dialog confirms the exact server-side save path. The browser also receives a PDF download, so you can keep a second copy in the browser's Downloads location.
 
-If Android denies the Download-folder copy, use the browser's PDF download. The server binds only to 127.0.0.1 and is not exposed to other devices on Wi-Fi.
+If the export fails, the app now displays the server's actual error and Pydroid prints the traceback in its console. Check that Pydroid has permission to write shared storage. On some Android/Pydroid versions, shared-storage access is restricted; the project-folder fallback and browser download remain available. The server binds only to 127.0.0.1 and is not exposed to other devices on Wi-Fi.
 
 ## Features
 
