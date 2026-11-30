@@ -153,13 +153,13 @@ $("editor").addEventListener("paste",e=>{
  if(!sel||!sel.rangeCount)return;
  const range=sel.getRangeAt(0);range.deleteContents();
  const fragment=document.createDocumentFragment(),created=[];
- String(text).replace(/\\r/g,"").split("\\n").forEach(line=>{
+ String(text).replace(/\r/g,"").split("\n").forEach(line=>{
   const p=document.createElement("p");
   p.style.fontWeight="normal";
   p.style.fontStyle="normal";
   const span=document.createElement("span");
   span.style.fontWeight="normal";span.style.fontStyle="normal";
-  span.textContent=line||"\\u00a0";p.appendChild(span);
+  span.textContent=line||"\u00a0";p.appendChild(span);
   fragment.appendChild(p);created.push(p);
  });
  const last=created[created.length-1];
