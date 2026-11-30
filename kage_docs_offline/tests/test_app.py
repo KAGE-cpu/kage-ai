@@ -137,7 +137,7 @@ class KageDocsTests(unittest.TestCase):
     def test_pdf_preserves_all_sections_line_breaks_and_selective_bold(self):
         blocks=[
             {"type":"paragraph","runs":[{"text":"Opening sentence","bold":True}]},
-            {"type":"paragraph","runs":[{"text":"Normal paragraph one\\nNormal paragraph two"}]},
+            {"type":"paragraph","runs":[{"text":"Normal paragraph one\nNormal paragraph two"}]},
         ]
         blocks.extend(
             {"type":"paragraph","runs":[{"text":f"Section {i}: complete document content"}]}
