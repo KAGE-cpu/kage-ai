@@ -264,7 +264,9 @@ def render_pdf(document,output):
             continue
         if kind=="table": draw_table(block); continue
         if kind=="list":
-            for item in block.get("items",[]): draw_runs(item,block.get("align"),18,"1." if block.get("ordered") else "•")
+            for list_index,item in enumerate(block.get("items",[]),1):
+                bullet=(str(list_index)+".") if block.get("ordered") else "•"
+                draw_runs(item,block.get("align"),18,bullet)
             continue
         runs=block_text(block)
         if kind=="heading":
