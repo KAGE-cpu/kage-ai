@@ -1,67 +1,78 @@
 # KAGE DOCS Offline
 
-A local, offline-first document editor designed for Android/Pydroid 3 and desktop browsers. It uses only Python's standard library and browser-native JavaScript/HTML/CSS.
+Offline-first local word processor for Pydroid 3 and desktop browsers. Python uses only the standard library; the editor is self-contained HTML/CSS/JavaScript with no CDN, web font, online API, or external script dependency.
 
-## Run in Pydroid 3
+## Install and run in Pydroid 3
 
-1. Download or clone this repository.
-2. Open the `kage_docs_offline` folder in Pydroid 3.
-3. Open `main.py` and tap Run.
-4. Keep Pydroid running, then open **http://127.0.0.1:8080** in Chrome or another browser on the same device.
-5. Documents are stored as JSON files in `kage_docs_offline/docs/`. Exported PDFs are placed in `kage_docs_offline/exports/`; on Android, the server also attempts to copy an export into `/storage/emulated/0/Download`.
+1. Open repository KAGE-cpu/kage-ai on the feature/kage-docs-offline branch, or use the ZIP artifact after a successful GitHub Actions run.
+2. Download and extract the kage_docs_offline folder on your phone.
+3. In Pydroid 3, open main.py from that folder.
+4. Tap Run. No pip installation is required.
+5. Keep Pydroid running and open http://127.0.0.1:8080 in Chrome on the same phone.
+6. In Chrome's three-dot menu, choose Add to Home screen.
+7. Documents are saved in docs/. PDFs are saved in exports/ and the server attempts to copy them to Android's Download folder.
 
-No pip install is required. The server binds only to 127.0.0.1 and does not expose the editor to your Wi-Fi network.
+If Android denies the Download-folder copy, use the browser's PDF download. The server binds only to 127.0.0.1 and is not exposed to other devices on Wi-Fi.
 
-## Included
+## Features
 
-- Offline local HTTP server and JSON document storage
-- Create, open, rename, duplicate, delete and list documents
-- Autosave to the local device, with a browser localStorage recovery copy when the server save fails
-- Contenteditable rich-text editor with common formatting, headings, lists, alignment, indentation, colors, highlighting, undo/redo and find/replace
-- Tables, image insertion (images are resized/compressed in the browser), page-break markers and horizontal rules
-- Long bond, Letter, A4 and Legal page presets; margin and line-spacing settings
-- Server-side PDF export using a small pure-Python PDF writer and Times-family PDF Base-14 fonts
-- Mobile-responsive toolbar and editor; keyboard shortcuts on desktop
+- Create, open, rename, duplicate, delete and list documents.
+- Local disk autosave after edits and a persistent localStorage recovery copy.
+- Rich-text editor: headings, bold, italic, underline, strike, font family/size, text colour, highlight, alignment, lists, indent/outdent, undo/redo, find/replace and clear formatting.
+- Tables with row/column add/remove; gallery image insertion compressed to JPEG in the browser; page breaks and horizontal rules.
+- Homework defaults: long bond 8.5 × 13 in, 1-inch margins, Times New Roman 12 pt, 1.5 line spacing, justified text.
+- Letter, A4 and Legal page setup, zoom, word count and estimated page count.
+- Local PDF preview and browser download.
+- REST API and reusable Python service functions for a future MCP adapter.
 
-## Important current limitations
+## PDF/font limitations — check the PDF before submitting
 
-This is an offline word-processing prototype, not a full Google Docs replacement. PDF output currently uses standard Helvetica-family PDF fonts rather than a bundled Times New Roman font. Browser formatting is richer than the PDF renderer: embedded images are represented by a placeholder and tables are flattened into readable cell text rather than fully typeset; page-break markers are honored but complex pagination remains simplified. Page count in the editor is an estimate, not a paginated print preview. The editor supports adding/removing table rows and columns, and includes a Reset homework format control. Collaboration, comments, cloud sync, spell-check dictionaries, and DOCX import/export are not included. Use the browser's print dialog only as an additional option; the built-in PDF export is the supported export route.
+The writer is pure Python and uses PDF Base-14 fonts: Times-Roman/Bold/Italic/BoldItalic; Arial maps to Helvetica; Courier New maps to Courier. It does not embed Microsoft Times New Roman. The current Times width table contains standard ASCII AFM widths, while some extended WinAnsi glyphs and bold/italic width variants use fallback approximations. It is therefore not yet a complete AFM 32–255 typography implementation. Unsupported Unicode is mapped to a close WinAnsi punctuation character or ?.
 
-## Data and backup
+The PDF renderer supports paragraphs, headings, lists, mixed run styling, text colour, highlight, underline/strike, simple table grid cells, JPEG images, manual page breaks, wrapping and justified non-final lines. It is a lightweight writer, not a full desktop publishing engine: complex table layout, image anchoring, widow/orphan control, exact browser/PDF pagination and page-number placement are not yet equivalent to Google Docs. The on-screen page count is an estimate. Always inspect the exported PDF.
 
-Back up the entire `docs/` directory. Each document is a separate UTF-8 JSON file. The application does not upload documents anywhere.
+## Storage and canonical format
+
+Each file in docs/ is one UTF-8 JSON document. The canonical content is typed blocks (paragraph, heading, list, table, image, pagebreak, hr) with formatted text runs. Browser contenteditable HTML is an editing view only; the API stores JSON blocks. Earlier prototype HTML documents are migrated when read.
+
+Back up the complete docs/ directory. Nothing is uploaded to a cloud service.
 
 ## API
 
-- `GET /api/docs` — list documents
-- `POST /api/docs` — create a document (JSON: `{"title":"..." }`)
-- `GET /api/docs/<uuid>` — read a document
-- `PUT /api/docs/<uuid>` — save a document
-- `DELETE /api/docs/<uuid>` — delete a document
-- `POST /api/docs/<uuid>/rename` — rename
-- `POST /api/docs/<uuid>/duplicate` — duplicate
-- `POST /api/docs/<uuid>/export` — generate PDF
-- `GET /api/docs/<uuid>/export.pdf` — download generated PDF
+- GET /api/docs — list documents
+- POST /api/docs — create a document
+- GET /api/docs/<uuid> — retrieve canonical JSON
+- PUT /api/docs/<uuid> — validate and save canonical JSON
+- DELETE /api/docs/<uuid> — delete a document
+- POST /api/docs/<uuid>/rename — rename
+- POST /api/docs/<uuid>/duplicate — duplicate
+- POST /api/docs/<uuid>/export — return generated PDF bytes
+- GET /api/docs/<uuid>/export.pdf — return PDF bytes for inline preview
 
-## Test checklist
+Reusable functions in main.py: list_documents, create_document, get_document, delete_document, rename_document, append_block, insert_block, replace_text, apply_style_to_range, set_settings and export_pdf.
 
-- [ ] Run `python -m unittest discover -s tests -v` from this folder.
-- [ ] Start `python main.py`; verify the startup URL.
-- [ ] Open the URL in Android Chrome and create a document.
-- [ ] Type text, format a heading, apply bold and a list.
-- [ ] Insert a table and an image.
-- [ ] Wait for the Saved on device indicator.
-- [ ] Stop and restart the server; verify the document remains.
-- [ ] Rename and duplicate a document.
-- [ ] Export a PDF and open it in a PDF viewer.
-- [ ] Repeat the basic editor and PDF export checks on the actual Huawei/Pydroid device.
+## Future MCP connection
 
-## Architecture
+Do not expose an MCP server in this version. Later, create a separate MCP adapter that imports the functions above and registers one MCP tool per function. Keep validation and storage in main.py; the MCP adapter should call those functions rather than duplicate document logic. The HTTP API and future MCP layer will share the same JSON model and operations.
 
-- `main.py`: local HTTP server, document storage, validation, and plain Python service functions.
-- `pdf_engine.py`: dependency-free PDF generation.
-- `static/index.html`: responsive editor UI and browser-side editing.
-- `docs/`: created automatically for document JSON files.
-- `exports/`: created automatically for generated PDFs.
+## QA checklist (run on your phone)
 
-The project includes a GitHub Actions workflow that checks Python syntax, runs the unit tests, and packages a downloadable ZIP artifact. A passing hosted check does not replace final testing on the target Android phone.
+1. [ ] Start main.py in Pydroid 3 and open the localhost URL in Chrome.
+2. [ ] Create a document and confirm long bond, Times New Roman 12, 1-inch margins, 1.5 spacing and justified alignment.
+3. [ ] Type paragraphs; apply headings, bold, italic, underline, colour and highlight.
+4. [ ] Add numbered and bulleted lists; test indent and outdent.
+5. [ ] Insert a table; add and remove a row and a column.
+6. [ ] Insert a gallery photo and verify it remains after saving and reopening.
+7. [ ] Insert a page break and horizontal rule; test find/replace and undo/redo.
+8. [ ] Wait for Saved on device, stop and restart Pydroid, then reopen the document.
+9. [ ] Export and preview the PDF; check paper size, margins, wrapping, image/table appearance and filename.
+10. [ ] Repeat on desktop Chrome/Firefox and test offline after initial setup.
+
+## Files
+
+- main.py — local server, validation, storage, tools layer and HTTP API.
+- pdf_engine.py — pure-Python PDF writer.
+- static/index.html — self-contained editor.
+- docs/ and exports/ — created automatically at runtime.
+
+GitHub Actions is configured to compile Python, run unit tests and package a ZIP. Check for a completed successful workflow before treating the ZIP as verified. Hosted tests do not replace physical testing on the Huawei/Pydroid device.
