@@ -3,7 +3,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-import base64, json, re, shutil, time, uuid, os
+import base64, json, re, shutil, time, uuid, os, traceback
 
 ROOT = Path(__file__).resolve().parent
 DOCS = ROOT / "docs"
@@ -213,20 +213,62 @@ def apply_style_to_range(doc_id,start,end,style):
                         if k in style: run[k]=style[k]
     return _save(d)
 
+def _validate_pdf_file(path):
+    """Reject truncated or structurally broken output before offering it to the user."""
+    raw=Path(path).read_bytes()
+    if len(raw)<100 or not raw.startswith(b"%PDF-1.4") or b"%%EOF" not in raw:
+        raise ValueError("PDF engine produced an incomplete file")
+    marker=raw.rfind(b"startxref")
+    if marker<0: raise ValueError("PDF is missing its cross-reference table")
+    try: offset=int(raw[marker+9:].strip().splitlines()[0])
+    except (ValueError,IndexError): raise ValueError("PDF cross-reference pointer is invalid")
+    if offset<0 or raw[offset:offset+4]!=b"xref":
+        raise ValueError("PDF cross-reference table is invalid")
+    return raw
+
+def save_pdf_to_device(source, directories=None):
+    """Save and verify a PDF in shared phone storage, with a project-folder fallback."""
+    source=Path(source)
+    candidates=directories or [
+        Path("/storage/emulated/0/Download/KAGE DOCS"),
+        Path("/storage/emulated/0/Documents/Pydroid3/KAGE DOCS/Exports"),
+        EXPORTS
+    ]
+    failures=[]
+    for folder in candidates:
+        try:
+            folder=Path(folder)
+            folder.mkdir(parents=True,exist_ok=True)
+            destination=folder/source.name
+            if destination.resolve()!=source.resolve():
+                shutil.copy2(source,destination)
+            saved=destination.read_bytes()
+            if len(saved)!=source.stat().st_size or not saved.startswith(b"%PDF-1.4") or b"%%EOF" not in saved:
+                raise OSError("Saved PDF verification failed")
+            return destination
+        except Exception as exc:
+            failures.append(f"{folder}: {exc}")
+    raise OSError("Could not save PDF to device storage. " + " | ".join(failures))
+
 def export_pdf(doc_id,output_path=None):
-    """Render a canonical JSON document to a PDF file."""
+    """Render, validate and persist a canonical JSON document as a PDF."""
     d=get_document(doc_id)
     if not d: raise FileNotFoundError("Document not found")
     from pdf_engine import render_pdf
     name="".join(ch if ch.isalnum() or ch in " .-_" else "_" for ch in d["title"])[:100].strip(" .") or "document"
     out=Path(output_path) if output_path else EXPORTS/(name+".pdf")
-    out.parent.mkdir(parents=True,exist_ok=True); render_pdf(d,out); return out
+    out.parent.mkdir(parents=True,exist_ok=True)
+    render_pdf(d,out)
+    _validate_pdf_file(out)
+    return out
 
 class Handler(BaseHTTPRequestHandler):
     server_version="KAGEDocs/2.0"
     def log_message(self,*args): pass
-    def send_data(self,status,data,ctype):
-        self.send_response(status); self.send_header("Content-Type",ctype); self.send_header("Content-Length",str(len(data))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(data)
+    def send_data(self,status,data,ctype,extra_headers=None):
+        self.send_response(status); self.send_header("Content-Type",ctype); self.send_header("Content-Length",str(len(data))); self.send_header("Cache-Control","no-store")
+        for key,value in (extra_headers or {}).items(): self.send_header(key,str(value))
+        self.end_headers(); self.wfile.write(data)
     def send_json(self,status,obj): self.send_data(status,json.dumps(obj,ensure_ascii=False).encode("utf-8"),"application/json; charset=utf-8")
     def body(self):
         n=int(self.headers.get("Content-Length","0"))
@@ -248,11 +290,11 @@ class Handler(BaseHTTPRequestHandler):
             if not d: return self.send_json(404,{"error":"Document not found"})
             if m.group(2):
                 try:
-                    out=export_pdf(m.group(1)); payload=out.read_bytes()
-                    self.send_data(200,payload,"application/pdf")
-                    try: shutil.copy2(out,Path("/storage/emulated/0/Download")/out.name)
-                    except OSError: pass
-                except Exception as e: self.send_json(400,{"error":str(e)})
+                    out=export_pdf(m.group(1)); saved=save_pdf_to_device(out); payload=_validate_pdf_file(saved)
+                    self.send_data(200,payload,"application/pdf",{"Content-Disposition":f'attachment; filename="{saved.name}"',"X-KAGE-Saved-To":str(saved)})
+                except Exception as e:
+                    traceback.print_exc()
+                    self.send_json(500,{"error":str(e),"type":type(e).__name__})
                 return
             return self.send_json(200,d)
         target=(STATIC/("index.html" if path in ("/","/index.html") else path.lstrip("/"))).resolve()
@@ -277,11 +319,15 @@ class Handler(BaseHTTPRequestHandler):
             raw_name=str(data.get("filename") or d["title"])
             filename="".join(ch if ch.isalnum() or ch in " .-_" else "_" for ch in raw_name)[:120].strip(" .") or "homework"
             out=export_pdf(ident,EXPORTS/(filename+".pdf"))
-            payload=out.read_bytes()
-            try: shutil.copy2(out,Path("/storage/emulated/0/Download")/out.name)
-            except OSError: pass
-            return self.send_data(200,payload,"application/pdf")
-        except Exception as e: return self.send_json(400,{"error":str(e)})
+            saved=save_pdf_to_device(out)
+            payload=_validate_pdf_file(saved)
+            return self.send_data(200,payload,"application/pdf",{
+                "Content-Disposition":f'attachment; filename="{saved.name}"',
+                "X-KAGE-Saved-To":str(saved)
+            })
+        except Exception as e:
+            traceback.print_exc()
+            return self.send_json(500,{"error":str(e),"type":type(e).__name__})
     def do_PUT(self):
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})",urlparse(self.path).path)
         if not m: return self.send_json(404,{"error":"Not found"})
