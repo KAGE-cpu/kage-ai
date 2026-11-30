@@ -156,7 +156,8 @@ def render_pdf(document,output):
         if not lines:
             ensure(leading); y-=leading; return 1
         for li,line in enumerate(lines):
-            ensure(leading)
+            line_leading=max(leading,max((float(run.get("size",base))*float(settings.get("lineSpacing",1.5)) for word,run in line),default=leading))
+            ensure(line_leading)
             widths=[_run_width(word,run,float(run.get("size",base)),settings.get("font","Times New Roman")) for word,run in line]
             natural=[_run_width(" ",line[i][1],float(line[i][1].get("size",base)),settings.get("font","Times New Roman")) for i in range(max(0,len(line)-1))]
             natural_total=sum(natural); spaces=len(natural); total=sum(widths)
@@ -172,7 +173,7 @@ def render_pdf(document,output):
             for idx,(word,run) in enumerate(line):
                 text_cmd(word,x,y,run,float(run.get("size",base)))
                 x+=widths[idx]+(natural[idx]+gap if idx<spaces else 0)
-            y-=leading
+            y-=line_leading
         return len(lines)
 
     def draw_table(block):
@@ -186,7 +187,8 @@ def render_pdf(document,output):
             cell_runs=[cell if isinstance(cell,list) else [{"text":str(cell)}] for cell in row]
             wrapped=[wrap_runs(cell,max(20,cw-pad*2)) for cell in cell_runs]
             line_count=max(1,max((len(v) for v in wrapped),default=1))
-            row_h=max(24,line_count*leading+pad*2)
+            cell_leading=max(leading,max((float(run.get("size",base))*float(settings.get("lineSpacing",1.5)) for cell in cell_runs for run in cell),default=leading))
+            row_h=max(24,line_count*cell_leading+pad*2)
             ensure(row_h)
             top_y=y
             for ci in range(cols):
@@ -194,7 +196,7 @@ def render_pdf(document,output):
                 commands.append(f"0 0 0 RG 0.6 w {x:.2f} {top_y-row_h:.2f} {cw:.2f} {row_h:.2f} re S")
                 cell_lines=wrapped[ci] if ci<len(wrapped) else []
                 for li,line in enumerate(cell_lines):
-                    baseline=top_y-pad-10-li*leading
+                    baseline=top_y-pad-10-li*cell_leading
                     xx=x+pad
                     for wi,(word,run) in enumerate(line):
                         fs=float(run.get("size",base))
