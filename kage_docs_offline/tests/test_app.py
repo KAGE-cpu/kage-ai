@@ -62,6 +62,15 @@ class KageDocsTests(unittest.TestCase):
             self.assertEqual(saved["blocks"][1]["rows"][0][0][0]["text"],"celltext")
         finally: main.delete_document(d["id"])
 
+    def test_pdf_writer_page_tree_builds_without_mixing_text_and_bytes(self):
+        from pdf_engine import PDFWriter
+        raw=PDFWriter().build([[]],{},612,936)
+        self.assertTrue(raw.startswith(b"%PDF-1.4"))
+        self.assertIn(b"/Type /Pages /Kids [3 0 R] /Count 1",raw)
+        marker=raw.rfind(b"startxref")
+        offset=int(raw[marker+9:].strip().splitlines()[0])
+        self.assertEqual(raw[offset:offset+4],b"xref")
+
     def test_pdf_long_bond_and_multi_page(self):
         blocks=[{"type":"paragraph","align":"justify","runs":[{"text":("This is a paragraph with multiple words to exercise real word spacing and wrapping. ")*180}]}]
         d={"title":"PDF","settings":main.DEFAULT_SETTINGS,"blocks":blocks}
