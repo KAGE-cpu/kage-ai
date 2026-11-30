@@ -25,7 +25,7 @@ class Extractor(HTMLParser):
         if text: self.items.append({"text":text,"bold":self.bold,"italic":self.italic,"underline":self.under,"size":self.size})
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
-        if tag in ("p","div","h1","h2","h3","li","tr"):
+        if tag in ("p","h1","h2","h3","li","tr") or (tag=="div" and a.get("class")!="page-break"):
             self.flush()
             if tag=="li": self.items.append({"text":"• ","bold":False,"italic":False,"size":None})
             self.stack.append((tag,self.bold,self.italic,self.under,self.size))
@@ -34,7 +34,7 @@ class Extractor(HTMLParser):
         elif tag in ("i","em"): self.flush(); self.italic=True
         elif tag=="u": self.flush(); self.under=True
         elif tag=="br": self.flush(); self.items.append({"text":"","break":True})
-        elif tag=="div" and a.get("class")=="page-break": self.flush(); self.items.append({"pagebreak":True})
+        elif tag=="div" and a.get("class")=="page-break": self.flush(); self.stack.append(("div",self.bold,self.italic,self.under,self.size)); self.items.append({"pagebreak":True})
         elif tag in ("td","th"): self.flush(); self.buf.append(" | ")
         elif tag=="img": self.flush(); self.items.append({"text":"[Image]","bold":False,"italic":False,"size":None})
     def handle_endtag(self,tag):
