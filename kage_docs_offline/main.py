@@ -40,9 +40,9 @@ def normalize_doc(data):
     if not isinstance(blocks,list): blocks=[]
     # Editor HTML is the canonical rich-text payload; keep it bounded and remove executable content.
     body = str(data.get("html",""))[:2_000_000]
-    body = re.sub(r"(?is)<(script|style|iframe|object|embed)[^>]*>.*?</\\1\\s*>", "", body)
-    body = re.sub(r'(?i)\\s+on[a-z]+\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+)', "", body)
-    body = re.sub(r'(?i)javascript\\s*:', "", body)
+    body = re.sub(r"(?is)<(script|style|iframe|object|embed)[^>]*>.*?</\1\s*>", "", body)
+    body = re.sub(r'(?i)\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', "", body)
+    body = re.sub(r'(?i)javascript\s*:', "", body)
     return {"id":str(data.get("id") or uuid.uuid4()),"title":title,"settings":settings,
             "html":body,"blocks":blocks[:5000],"updated":int(time.time()),"created":int(data.get("created") or time.time())}
 
@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
                 d=load_doc(m.group(1))
                 if not d: return self.send_json(404,{"error":"Document not found"})
                 name=str(data.get("filename") or d["title"])[:140]
-                out=export_pdf(m.group(1),ROOT/"exports"/(re.sub(r'[^\\w .-]','_',name)+".pdf"))
+                out=export_pdf(m.group(1),ROOT/"exports"/(re.sub(r'[^\w .-]','_',name)+".pdf"))
                 return self.send_json(200,{"url":"/api/docs/"+m.group(1)+"/export.pdf","filename":out.name})
             except Exception as e: return self.send_json(400,{"error":str(e)})
         m=re.fullmatch(r"/api/docs/([a-f0-9-]{36})/(duplicate|rename)",path)
