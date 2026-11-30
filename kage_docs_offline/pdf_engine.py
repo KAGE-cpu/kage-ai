@@ -60,13 +60,13 @@ def _winansi(text):
             out.append({"\u2018":"'","\u2019":"'","\u201c":'"',"\u201d":'"',"\u2013":"-","\u2014":"-","\u2026":"..."}.get(c,"?"))
     return "".join(out)
 def _esc(text):
-    # Encode PDF literal strings as WinAnsi bytes, using octal escapes for all
-    # non-ASCII bytes so the content stream itself remains safe ASCII.
-    raw=_winansi(str(text)).replace("\\r","").replace("\\n"," ").encode("cp1252","replace")
+    # Encode PDF literal strings as WinAnsi bytes. Octal escapes keep the
+    # content stream ASCII while preserving the correct WinAnsi byte values.
+    raw=_winansi(str(text)).replace("\r","").replace("\n"," ").encode("cp1252","replace")
     out=[]
     for byte in raw:
-        if byte in (40,41,92): out.append("\\\\"+chr(byte))
-        elif byte<32 or byte>=127: out.append("\\\\%03o" % byte)
+        if byte in (40,41,92): out.append("\\"+chr(byte))
+        elif byte<32 or byte>=127: out.append("\\%03o" % byte)
         else: out.append(chr(byte))
     return "".join(out)
 def _color(value,default=(0,0,0)):
