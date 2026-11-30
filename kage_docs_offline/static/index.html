@@ -58,6 +58,7 @@ function domRuns(root){
   if(s.color){const m=s.color.match(/#[0-9a-f]{6}/i);if(m)f.color=m[0]}
   if(s.backgroundColor){const m=s.backgroundColor.match(/#[0-9a-f]{6}/i);if(m)f.highlight=m[0]}
   if(s.fontFamily)f.font=s.fontFamily.replace(/["']/g,"");
+  if(t==="font"&&n.getAttribute("face"))f.font=n.getAttribute("face");
   if(s.fontSize){const n=parseFloat(s.fontSize);if(n>0)f.size=n}
   if(t==="BR"){out.push({text:"\n",...f});return}
   Array.from(n.childNodes).forEach(x=>walk(x,f));
@@ -113,7 +114,7 @@ function blocksToHtml(blocks){
   if(b.type==="heading")return "<h"+(b.level||1)+align+">"+runs+"</h"+(b.level||1)+">";
   if(b.type==="paragraph")return "<p"+align+">"+(runs||"<br>")+"</p>";
   if(b.type==="list")return (b.ordered?"<ol>":"<ul>")+(b.items||[]).map(i=>"<li>"+i.map(r=>escapeHtml(r.text||"")).join("")+"</li>").join("")+(b.ordered?"</ol>":"</ul>");
-  if(b.type==="table")return "<table><tbody>"+(b.rows||[]).map(row=>"<tr>"+row.map(cell=>"<td>"+cell.map(r=>escapeHtml(r.text||"")).join("")+"</td>").join("")+"</tr>").join("")+"</tbody></table>";
+  if(b.type==="table")return "<table><tbody>"+(b.rows||[]).map(row=>"<tr>"+row.map(cell=>"<td>"+cell.map(r=>{let s=escapeHtml(r.text||"");if(r.bold)s="<b>"+s+"</b>";if(r.italic)s="<i>"+s+"</i>";if(r.underline)s="<u>"+s+"</u>";if(r.strike)s="<s>"+s+"</s>";const st=[];if(r.color)st.push("color:"+r.color);if(r.highlight)st.push("background-color:"+r.highlight);if(r.font)st.push("font-family:"+r.font);if(r.size)st.push("font-size:"+r.size+"pt");return st.length?'<span style="'+st.join(";")+'">'+s+"</span>":s}).join("")+"</td>").join("")+"</tr>").join("")+"</tbody></table>";
   if(b.type==="image")return '<p><img alt="'+escapeHtml(b.alt||"Image")+'" src="'+b.src+'" style="max-width:100%;width:'+Math.min(1200,b.width||480)+'px"></p>';
   if(b.type==="pagebreak")return '<div class="page-break" contenteditable="false"></div>';
   if(b.type==="hr")return "<hr>";
@@ -123,12 +124,38 @@ function blocksToHtml(blocks){
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function api(url,opts={}){const r=await fetch(url,{headers:{"Content-Type":"application/json"},...opts});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
 function setSaved(t){$("saveState").textContent=t}
-function exec(cmd,val=null){$("editor").focus();document.execCommand(cmd,false,val);scheduleSave();updateStats()}
+let savedRange=null;
+function saveSelection(){
+ const sel=window.getSelection();if(!sel||!sel.rangeCount)return;
+ const range=sel.getRangeAt(0);
+ if($("editor").contains(range.commonAncestorContainer))savedRange=range.cloneRange();
+}
+function restoreSelection(){
+ const sel=window.getSelection();if(!sel||!savedRange)return false;
+ if(!$("editor").contains(savedRange.commonAncestorContainer))return false;
+ $("editor").focus({preventScroll:true});sel.removeAllRanges();sel.addRange(savedRange);return true;
+}
+$("editor").addEventListener("keyup",saveSelection);
+$("editor").addEventListener("mouseup",saveSelection);
+document.addEventListener("selectionchange",saveSelection);
+$("editor").addEventListener("blur",saveSelection);
+$("editor").addEventListener("keydown",saveSelection);
+$("editor").addEventListener("pointerup",saveSelection);
+$("editor").addEventListener("touchend",()=>setTimeout(saveSelection,0));
+document.querySelector(".toolbar").addEventListener("mousedown",e=>{saveSelection();if(e.target.closest("button"))e.preventDefault()});
+document.querySelector(".toolbar").addEventListener("pointerdown",saveSelection);
+function exec(cmd,val=null){
+ restoreSelection();
+ document.execCommand(cmd,false,val);
+ saveSelection();scheduleSave();updateStats()
+}
 document.querySelectorAll("[data-cmd]").forEach(b=>b.onclick=()=>exec(b.dataset.cmd));
+$("fontName").onmousedown=saveSelection;
 $("fontName").onchange=e=>exec("fontName",e.target.value);
-$("fontSize").onchange=e=>{const n=Number(e.target.value);$("editor").focus();document.execCommand("fontSize",false,"7");$("editor").querySelectorAll('font[size="7"]').forEach(x=>{x.removeAttribute("size");x.style.fontSize=n+"pt"});scheduleSave()};
-$("foreColor").oninput=e=>exec("foreColor",e.target.value);
-$("hiliteColor").oninput=e=>exec("hiliteColor",e.target.value);
+$("fontSize").onmousedown=saveSelection;
+$("fontSize").onchange=e=>{const n=Number(e.target.value);restoreSelection();document.execCommand("fontSize",false,"7");$("editor").querySelectorAll('font[size="7"]').forEach(x=>{x.removeAttribute("size");x.style.fontSize=n+"pt"});scheduleSave()};
+$("foreColor").onfocus=saveSelection;$("foreColor").oninput=e=>exec("foreColor",e.target.value);
+$("hiliteColor").onfocus=saveSelection;$("hiliteColor").oninput=e=>exec("hiliteColor",e.target.value);
 $("blockStyle").onchange=e=>exec("formatBlock",e.target.value);
 function scheduleSave(){dirty=true;setSaved("Unsaved changes…");clearTimeout(saveTimer);saveTimer=setTimeout(saveDoc,850)}
 async function saveDoc(){if(!current)return;const data={id:current.id,title:$("docname").value,settings,blocks:htmlToBlocks($("editor"))};try{localStorage.setItem("kage-doc-backup-"+current.id,JSON.stringify(data))}catch(e){}try{await api("/api/docs/"+current.id,{method:"PUT",body:JSON.stringify(data)});dirty=false;setSaved("Saved on device");refreshDocs()}catch(e){setSaved("Server save failed · backup kept")}}
