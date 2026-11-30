@@ -10,15 +10,11 @@ def esc(s):
     b=s.encode("cp1252","replace").decode("cp1252")
     return b.replace("\\","\\\\").replace("(","\\(").replace(")","\\)").replace("\r","").replace("\n"," ")
 def width(text,size,bold=False,italic=False):
-    # Conservative Helvetica width approximation in 1000-em units.
-    total=0
-    for c in text:
-        if c in " il.,'!:;|": w=220
-        elif c in "mwMW@%": w=820
-        elif c.isupper(): w=650
-        elif c.isdigit(): w=560
-        else: w=500
-        total+=w
+    # Times-family AFM approximations in 1000-em units for printable ASCII.
+    table={" ":250,"i":278,"l":278,"a":444,"b":500,"c":444,"d":500,"e":444,"f":333,"g":500,"h":500,"j":278,"k":500,"m":778,"n":500,"o":500,"p":500,"q":500,"r":333,"s":389,"t":278,"u":500,"v":500,"w":722,"x":500,"y":500,"z":444,
+    "A":722,"B":667,"C":667,"D":722,"E":611,"F":556,"G":722,"H":722,"I":333,"J":389,"K":722,"L":611,"M":889,"N":722,"O":722,"P":556,"Q":722,"R":667,"S":556,"T":611,"U":722,"V":722,"W":944,"X":722,"Y":722,"Z":611,
+    ".":250,",":250,":":278,";":278,"!":333,"?":444,"'":180,'"':408,"-":333,"(":333,")":333,"[":333,"]":333,"/":278,"@":921,"%":889}
+    total=sum(table.get(c,500 if c.isalnum() else 333) for c in text)
     return total*size/1000
 
 class Extractor(HTMLParser):
@@ -38,14 +34,16 @@ class Extractor(HTMLParser):
         elif tag in ("i","em"): self.flush(); self.italic=True
         elif tag=="u": self.flush(); self.under=True
         elif tag=="br": self.flush(); self.items.append({"text":"","break":True})
+        elif tag=="div" and a.get("class")=="page-break": self.flush(); self.items.append({"pagebreak":True})
+        elif tag in ("td","th"): self.flush(); self.buf.append(" | ")
         elif tag=="img": self.flush(); self.items.append({"text":"[Image]","bold":False,"italic":False,"size":None})
-        elif tag=="table": self.flush(); self.items.append({"text":"[Table]","bold":True,"italic":False,"size":None})
     def handle_endtag(self,tag):
         if tag in ("p","div","h1","h2","h3","li","tr"):
             self.flush()
             if self.stack:
                 _,self.bold,self.italic,self.under,self.size=self.stack.pop()
             self.items.append({"text":"","break":True})
+        elif tag in ("td","th"): self.flush()
         elif tag in ("b","strong"): self.flush(); self.bold=False
         elif tag in ("i","em"): self.flush(); self.italic=False
         elif tag=="u": self.flush(); self.under=False
@@ -105,6 +103,9 @@ def render_pdf(document, output):
             emit(line,fs,bold,italic,x,ws)
             y-=leading
     for item in items:
+        if item.get("pagebreak"):
+            newpage()
+            continue
         if item.get("break"):
             y-=leading*0.45
             if y<bottom: newpage()
@@ -116,13 +117,13 @@ def render_pdf(document, output):
             pass
         y-=float(settings.get("paragraphSpacing",8))*0.35
     if commands or not pages: pages.append(commands)
-    # Build a compact PDF with four standard Helvetica faces.
+    # Build a compact PDF with four standard Times faces.
     objects=[]
     def obj(data): objects.append(data.encode("latin-1","replace")); return len(objects)
     catalog_id=obj(b"<< /Type /Catalog /Pages 2 0 R >>")
     pages_id=obj(b"")
     font_ids={}
-    for key,base in (("F","Helvetica"),("FB","Helvetica-Bold"),("FI","Helvetica-Oblique"),("FBI","Helvetica-BoldOblique")):
+    for key,base in (("F","Times-Roman"),("FB","Times-Bold"),("FI","Times-Italic"),("FBI","Times-BoldItalic")):
         font_ids[key]=obj(f"<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>".encode())
     page_ids=[]
     for cmds in pages:
